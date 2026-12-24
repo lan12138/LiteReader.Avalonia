@@ -125,6 +125,7 @@ public static class SelfTest
 
         int failures = 0;
         failures += SyntaxSmoke();
+        failures += MarkupSmoke();
         failures += RainbowSmoke();
         failures += BracketMatchSmoke();
         failures += FindSmoke();
@@ -202,6 +203,96 @@ public static class SelfTest
         // 编辑必须让跨行状态失效并重算 —— 否则改掉 /* 之后下游各行颜色还是错的
         doc.Replace(doc.LineStartOffset(1), 1, "x");     // 把 /* 的斜杠换成 x
         failures += Check("编辑掉 /* 之后状态被失效并重算", !doc.GetLineStartState(2).InComment);
+
+        return failures;
+    }
+
+    /// <summary>
+    /// 标记语言（XML/HTML）与 SQL 注释着色冒烟。
+    ///
+    /// 为什么必须断言：着色错不会抛异常，只能靠「注释必须是 Comment token」这类断言钉死。
+    /// 2026-12-24 修的两个实际 bug：
+    ///   ① Markup 模式此前走 C 族扫描器：`&lt;!-- --&gt;` 不被当注释（里面照常花成代码），
+    ///      SQL 的 `--` 行注释也不认识；
+    ///   ② 跨行状态在空行 / 行尾刚好开启状态时丢失（SQL 块注释里夹一个空行，后半段整段花掉）。
+    /// </summary>
+    private static int MarkupSmoke()
+    {
+        Console.WriteLine("[selftest] --- 标记语言 / SQL 注释着色冒烟 ---");
+        int failures = 0;
+
+        static List<Token> TokensOf(string[] ls, DocumentModel d, int line)
+        {
+            var ts = new List<Token>();
+            SyntaxHighlighter.ScanLine(ls[line], d.GetLineStartState(line), ts, d.Language);
+            return ts;
+        }
+
+        static bool AllKind(string[] ls, DocumentModel d, int line, TokenKind kind)
+        {
+            List<Token> ts = TokensOf(ls, d, line);
+            return ts.Count > 0 && ts.TrueForAll(t => t.Kind == kind);
+        }
+
+        static bool HasTokenText(string[] ls, DocumentModel d, int line, TokenKind kind, string text)
+            => TokensOf(ls, d, line).Exists(t =>
+                t.Kind == kind && ls[line].AsSpan(t.Start, t.Length).SequenceEqual(text));
+
+        // ---------------- XML ----------------
+        string[] xml =
+        [
+            "  <!--",                                        // 0  注释开启，行尾正好在状态里
+            "    2026-12-04 \"value\" <add key=\"x\" />",    // 1  注释内部：数字/引号/标签都只能是注释色
+            "",                                              // 2  空行不能把注释态丢掉
+            "  -->",                                         // 3  注释闭合
+            "  <add key=\"A\" value=\"1\" />",               // 4  正常标签
+            "  <note>123 true</note>",                       // 5  文本节点不按代码着色
+        ];
+        var doc = new DocumentModel();
+        doc.SetText(string.Join("\n", xml), dirty: false);
+        doc.Language = LanguageMode.Markup;
+
+        failures += Check("XML：第 0 行起始为干净状态", doc.GetLineStartState(0) == LineState.None);
+        failures += Check("XML：行尾开启 <!-- 后下一行起始处于注释态", doc.GetLineStartState(1).InComment);
+        failures += Check("XML：注释内空行不丢注释态（第 2 行起始仍在注释里）",
+            doc.GetLineStartState(2).InComment);
+        failures += Check("XML：注释继续到第 3 行", doc.GetLineStartState(3).InComment);
+        failures += Check("XML：--> 闭合后第 4 行起始回到干净状态", doc.GetLineStartState(4) == LineState.None);
+        failures += Check("XML：注释内部整行只有 Comment token（数字/引号/标签不另着色）",
+            AllKind(xml, doc, 1, TokenKind.Comment));
+        failures += Check("XML：注释闭合行整行是 Comment（含 -->）", AllKind(xml, doc, 3, TokenKind.Comment));
+        failures += Check("XML：标签名 add 是 Keyword", HasTokenText(xml, doc, 4, TokenKind.Keyword, "add"));
+        failures += Check("XML：属性名 key 是 Type", HasTokenText(xml, doc, 4, TokenKind.Type, "key"));
+        failures += Check("XML：属性值 \"A\" 是 String", HasTokenText(xml, doc, 4, TokenKind.String, "\"A\""));
+        failures += Check("XML：文本节点里的 123 / true 不按数字/关键字着色",
+            !TokensOf(xml, doc, 5).Exists(t => t.Kind is TokenKind.Number
+                || (t.Kind == TokenKind.Keyword && xml[5].AsSpan(t.Start, t.Length).SequenceEqual("true"))));
+
+        // ---------------- SQL ----------------
+        string[] sql =
+        [
+            "-- 操作日期：2026-12-04 \"x\"",       // 0  -- 行注释（含数字/引号）
+            "SELECT 1; -- 注释 234",                // 1  行尾注释，前面的代码照常着色
+            "/* 注释开始",                          // 2  块注释跨行
+            "",                                    // 3  块注释里的空行（曾经在这里丢注释态）
+            "   123 \"abc\" SELECT",               // 4  仍应是注释
+            "结束 */ ALTER FUNCTION",              // 5  闭合后恢复代码着色
+        ];
+        var sdoc = new DocumentModel();
+        sdoc.SetText(string.Join("\n", sql), dirty: false);
+        sdoc.Language = LanguageMode.Sql;
+
+        failures += Check("SQL：-- 行注释整行是 Comment", AllKind(sql, sdoc, 0, TokenKind.Comment));
+        failures += Check("SQL：-- 前面的 SELECT 仍着成 Keyword",
+            HasTokenText(sql, sdoc, 1, TokenKind.Keyword, "SELECT"));
+        failures += Check("SQL：行尾 -- 注释从 -- 起到行末是 Comment",
+            TokensOf(sql, sdoc, 1).Exists(t => t.Kind == TokenKind.Comment
+                && sql[1].AsSpan(t.Start, t.Length).SequenceEqual("-- 注释 234")));
+        failures += Check("SQL：块注释内空行不丢注释态（第 4 行起始仍在注释里）",
+            sdoc.GetLineStartState(4).InComment);
+        failures += Check("SQL：块注释内部整行只有 Comment token", AllKind(sql, sdoc, 4, TokenKind.Comment));
+        failures += Check("SQL：*/ 闭合后 ALTER 恢复为 Keyword",
+            HasTokenText(sql, sdoc, 5, TokenKind.Keyword, "ALTER"));
 
         return failures;
     }

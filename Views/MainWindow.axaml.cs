@@ -31,6 +31,7 @@ using Avalonia.Interactivity;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
+using LiteReader.Diagnostics;
 using LiteReader.Services;
 using LiteReader.ViewModels;
 
@@ -139,6 +140,8 @@ public partial class MainWindow : Window
     {
         RestoreGeometry(AppConfigStore.Current);
         ApplyChrome();          // 窗口已创建、句柄有了，这时候才谈得上改系统外框
+        StartupGuard.Write($"窗口已打开: {Width:0}x{Height:0} 位置=({Position.X},{Position.Y}) " +
+                           $"状态={WindowState} 屏幕数={Screens.All.Count}");
     }
 
     // ---------------- 窗口外框跟随主题 ----------------

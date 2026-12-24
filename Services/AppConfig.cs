@@ -73,8 +73,14 @@ public static class AppConfigStore
         {
             string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             if (!string.IsNullOrEmpty(appData)) return Path.Combine(appData, "LiteReader");
+
+            // 服务账户 / 精简服务器上 ApplicationData 可能为空：再退到 LOCALAPPDATA，最后退到 exe 同目录
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrEmpty(local)) return Path.Combine(local, "LiteReader");
+
+            return Path.Combine(AppContext.BaseDirectory, "config");
         }
-        else if (OperatingSystem.IsMacOS())
+        if (OperatingSystem.IsMacOS())
         {
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             return Path.Combine(home, "Library", "Application Support", "LiteReader");

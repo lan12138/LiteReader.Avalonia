@@ -59,6 +59,15 @@
     <PublishTrimmed>true</PublishTrimmed>
     <TrimMode>partial</TrimMode>
 
+    <!-- 全球化：
+         ★ 2026-12-24 Server 2016(14393) 实测：Native AOT 进程在**第一次走全球化/文化层**
+         （StringComparison.OrdinalIgnoreCase、DateTime.Now 格式化等）时于 ucrtbase.dll 内
+         abort（0xC0000409 子码 7）。该旧系统没有系统 ICU，运行时落入 ICU/NLS 选择路径时崩溃。
+         → 开 InvariantGlobalization：不加载 ICU、不调 NLS，直接用内建 invariant 数据。
+         编辑器是代码工具（比较/排序都用 Ordinal*，界面文案是字面量），中文显示不受影响；
+         代价：DateTime.Now 在 invariant 模式下取 UTC（日志时间会差 8 小时，只影响日志）。 -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+
     <!-- Windows：把 .ico 嵌进 exe 的 PE 资源段 ——
          资源管理器、任务栏、Alt+Tab 用的都是它，而不是运行时的 Window.Icon。
          非 Windows 构建会忽略这一项，不影响交叉发布。 -->

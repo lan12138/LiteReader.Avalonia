@@ -31,41 +31,54 @@ public partial class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
-        // 三个平台都走 ClassicDesktop 生命周期（Linux/macOS 也是同一个）
-        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        // Windows 上 WinExe 没有控制台，这里的任何异常若不接住就会「静默无窗口」
+        // （2026-12-24：落盘 + 弹窗提示，见 Diagnostics/StartupGuard.cs）
+        try
         {
-            AppConfigStore.Load();
-
-            var themes = new ThemeService();
-            var vm = new MainWindowViewModel(themes);
-            vm.RestoreFromConfig(AppConfigStore.Current);   // 主题 / 字号 / 上次文件夹
-
-            var window = new MainWindow { DataContext = vm };
-            desktop.MainWindow = window;
-
-            string[] args = desktop.Args ?? [];
-
-            // 命令行带文件参数时直接打开 —— 这是「文件关联 / 右键用 LiteReader 打开」的
-            // 跨平台统一入口：Windows 走注册表关联、Linux 走 .desktop + xdg-mime、
-            // macOS 走 Info.plist，但最终都是把路径当 argv 传进来。
-            foreach (string f in StartupFiles.ExistingFiles(args)) vm.OpenFile(f);
-
-            StartSingleInstanceListener(desktop, vm, window, args);
-
-            // 开发自检：5 套主题各截一张图 + 编辑内核冒烟（见 Diagnostics/SelfTest.cs）
-            // 退出码透传给 shell，可以直接挂到 CI 上做三平台冒烟。
-            if (SelfTest.Requested(args))
+            // 三个平台都走 ClassicDesktop 生命周期（Linux/macOS 也是同一个）
+            if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             {
-                // 自检会切主题、改字号、动窗口位置——那些是诊断行为，不是用户意图。
-                // 禁掉落盘，免得跑一次 CI 就把用户真实的偏好设置冲掉。
-                AppConfigStore.SuppressWrites = true;
+                AppConfigStore.Load();
+                StartupGuard.Write("配置已载入");
 
-                window.Opened += async (_, _) =>
+                var themes = new ThemeService();
+                var vm = new MainWindowViewModel(themes);
+                vm.RestoreFromConfig(AppConfigStore.Current);   // 主题 / 字号 / 上次文件夹
+                StartupGuard.Write($"主题已应用：{themes.CurrentName}");
+
+                var window = new MainWindow { DataContext = vm };
+                desktop.MainWindow = window;
+                StartupGuard.Write("主窗口对象已创建");
+
+                string[] args = desktop.Args ?? [];
+
+                // 命令行带文件参数时直接打开 —— 这是「文件关联 / 右键用 LiteReader 打开」的
+                // 跨平台统一入口：Windows 走注册表关联、Linux 走 .desktop + xdg-mime、
+                // macOS 走 Info.plist，但最终都是把路径当 argv 传进来。
+                foreach (string f in StartupFiles.ExistingFiles(args)) vm.OpenFile(f);
+
+                StartSingleInstanceListener(desktop, vm, window, args);
+
+                // 开发自检：5 套主题各截一张图 + 编辑内核冒烟（见 Diagnostics/SelfTest.cs）
+                // 退出码透传给 shell，可以直接挂到 CI 上做三平台冒烟。
+                if (SelfTest.Requested(args))
                 {
-                    int code = await SelfTest.RunAsync(window, vm, args);
-                    desktop.Shutdown(code);
-                };
+                    // 自检会切主题、改字号、动窗口位置——那些是诊断行为，不是用户意图。
+                    // 禁掉落盘，免得跑一次 CI 就把用户真实的偏好设置冲掉。
+                    AppConfigStore.SuppressWrites = true;
+
+                    window.Opened += async (_, _) =>
+                    {
+                        int code = await SelfTest.RunAsync(window, vm, args);
+                        desktop.Shutdown(code);
+                    };
+                }
             }
+        }
+        catch (Exception ex)
+        {
+            StartupGuard.Fatal("界面初始化失败", ex);
+            throw;
         }
 
         base.OnFrameworkInitializationCompleted();

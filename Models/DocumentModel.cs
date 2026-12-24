@@ -31,7 +31,16 @@ namespace LiteReader.Models;
 /// 该行起始处的括号嵌套深度（彩虹括号用）。跨行是必须的 ——
 /// 一个跨越多行的函数体，其内部的括号应该接着外层深度继续变色，而不是从第 0 色重来。
 /// </param>
-public readonly record struct LineState(bool InComment, char InString, int Depth = 0)
+/// <param name="InTag">
+/// 标记语言（Markup）专用：该行起始处是否还处在 <c>&lt;tag ...&gt;</c> 内部
+/// （跨行标签的后续行），用于继续按属性规则着色；C 族 / SQL 等模式恒为 false。
+/// </param>
+/// <param name="InCdata">
+/// 标记语言（Markup）专用：该行起始处是否处于 <c>&lt;![CDATA[ ... ]]&gt;</c> 内部（可跨行）；
+/// 其余模式恒为 false。
+/// </param>
+public readonly record struct LineState(bool InComment, char InString, int Depth = 0,
+                                        bool InTag = false, bool InCdata = false)
 {
     public static readonly LineState None = new(false, '\0', 0);
 }
