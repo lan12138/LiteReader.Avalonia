@@ -17,6 +17,7 @@
 //     失败再回退 GBK(936)。GBK 依赖 CodePagesEncodingProvider，三个平台都可用（随共享框架分发）。
 
 using System.Text;
+using MD.Markdown;
 
 namespace LiteReader.Models;
 
@@ -72,6 +73,7 @@ public sealed class DocumentModel
     private int _lastEditEnd;                       // 上一次单字符编辑的结束偏移（用于判断是否相邻）
 
     private string _text = string.Empty;
+    private TextFileFormat? _markdownFormat;
 
     // 行索引：容量（数组长度）与有效行数（_lineCount）分离 —— 编辑时就地更新，不再每次重新分配。
     private int[] _lineStart = new int[16];
@@ -128,6 +130,9 @@ public sealed class DocumentModel
 
     /// <summary>本文件使用的换行风格（Load 时探测；新文件按当前平台惯例）。</summary>
     public string NewLine { get; private set; } = Environment.NewLine;
+
+    public static bool IsMarkdownPath(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".md" or ".markdown" or ".mdown" or ".mkdn" or ".mkd" or ".mdwn" or ".mdtxt" or ".mdtext" or ".qmd" or ".mdx";
 
     public int LineCount => _lineCount;
     public int CharCount => _text.Length;
@@ -201,11 +206,24 @@ public sealed class DocumentModel
     public void Load(string path)
     {
         byte[] bytes = File.ReadAllBytes(path);
-        (string text, string encName, bool bom) = Decode(bytes);
+        string text;
+        _markdownFormat = null;
+        if (IsMarkdownPath(path))
+        {
+            var decoded = TextEncodingDetector.Decode(bytes);
+            _markdownFormat = TextFileFormat.From(decoded, decoded.Text);
+            EncodingName = decoded.EncodingName.ToUpperInvariant().Replace("-LE", " LE").Replace("-BE", " BE");
+            HasBom = decoded.HadBom;
+            // 行索引和源码编辑器以 LF 为行界。只在内存中展开孤立 CR，磁盘仍按原格式写回。
+            text = _markdownFormat.NewLine == "\r" ? TextFileFormat.ToLf(decoded.Text) : decoded.Text;
+            NewLine = _markdownFormat.NewLine == "\r" ? "\n" : _markdownFormat.NewLine;
+        }
+        else
+        {
+            (text, EncodingName, HasBom) = Decode(bytes);
+            NewLine = DetectNewLine(text);
+        }
         FilePath = path;
-        EncodingName = encName;
-        HasBom = bom;
-        NewLine = DetectNewLine(text);
         Language = LanguageDetect.FromPath(path);
         SetText(text, dirty: false);   // SetText 会一并清空撤销历史
     }
@@ -216,17 +234,25 @@ public sealed class DocumentModel
         string target = path ?? FilePath;
         if (string.IsNullOrEmpty(target)) throw new InvalidOperationException("未指定保存路径");
 
-        Encoding enc = HasBom
-            ? new UTF8Encoding(encoderShouldEmitUTF8Identifier: true)
-            : EncodingName switch
+        if (_markdownFormat is { } format)
+        {
+            byte[] bytes = format.Encode(_text, out bool lossy, normalizeNewLines: format.NewLine == "\r");
+            if (lossy)
+                throw new InvalidOperationException($"部分字符无法用 {EncodingName} 表示，原文件未修改。");
+            SaveMarkdown(target, bytes);
+        }
+        else
+        {
+            Encoding enc = EncodingName switch
             {
                 "GBK" => Encoding.GetEncoding(936),
-                "UTF-16 LE" => new UnicodeEncoding(false, true),
-                "UTF-16 BE" => new UnicodeEncoding(true, true),
-                _ => new UTF8Encoding(false),
+                "UTF-16 LE" => new UnicodeEncoding(false, HasBom),
+                "UTF-16 BE" => new UnicodeEncoding(true, HasBom),
+                _ => new UTF8Encoding(HasBom),
             };
+            File.WriteAllText(target, _text, enc);
+        }
 
-        File.WriteAllText(target, _text, enc);
         FilePath = target;
 
         // 另存成别的扩展名时语言可能变了（.txt → .sql）。
@@ -234,8 +260,31 @@ public sealed class DocumentModel
         if (Language == LanguageMode.Plain) Language = LanguageDetect.FromPath(target);
 
         _cleanUndoDepth = _undo.Count;     // 当前状态即保存点
+        BreakUndoCoalescing();
         Version++;
         Changed?.Invoke();
+    }
+
+    // 同目录临时文件写完再替换，写入失败时保留原件。符号链接应更新目标文件本身。
+    private static void SaveMarkdown(string target, byte[] bytes)
+    {
+        string path = Path.GetFullPath(target);
+        var file = new FileInfo(path);
+        if (file.Exists && file.LinkTarget != null)
+            path = file.ResolveLinkTarget(true)?.FullName ?? throw new IOException("无法解析文件链接");
+        if (File.Exists(path) && new FileInfo(path).Length == bytes.Length
+            && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes)) return;
+        string temp = Path.Combine(Path.GetDirectoryName(path)!, $".litereader-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.WriteAllBytes(temp, bytes);
+            if (File.Exists(path)) File.Replace(temp, path, null, ignoreMetadataErrors: true);
+            else File.Move(temp, path);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
     }
 
     // ---------------- 编辑 ----------------
@@ -433,8 +482,14 @@ public sealed class DocumentModel
         }
         else
         {
+            // 从撤销后的旧版本分叉，原保存点已不可达。
+            if (_cleanUndoDepth > _undo.Count) _cleanUndoDepth = -1;
             _undo.Add(new EditStep(start, _text.Substring(start, length), insert));
-            if (_undo.Count > MaxUndoSteps) _undo.RemoveRange(0, _undo.Count - MaxUndoSteps);
+            if (_undo.Count > MaxUndoSteps)
+            {
+                _undo.RemoveAt(0);
+                if (_cleanUndoDepth >= 0) _cleanUndoDepth--;
+            }
         }
 
         _redo.Clear();
@@ -465,8 +520,8 @@ public sealed class DocumentModel
         if (_redo.Count == 0) return -1;
         EditStep s = _redo[^1];
         _redo.RemoveAt(_redo.Count - 1);
-        ApplyStep(s.Start, s.Del.Length, s.Ins);
         _undo.Add(s);
+        ApplyStep(s.Start, s.Del.Length, s.Ins);
         _lastKind = EditKind.None;
         return s.Start + s.Ins.Length;
     }

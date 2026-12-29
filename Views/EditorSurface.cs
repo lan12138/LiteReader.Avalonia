@@ -347,7 +347,7 @@ public sealed class EditorSurface : Control
     {
         EditorSettings.Changed -= OnGlobalSettingChanged;
         if (ThemeService.Current is { } t) t.Changed -= OnGlobalSettingChanged;
-        SubscribeDocument(null);
+        if (Document != null) Document.Changed -= OnDocumentChanged;
         _blink.Stop();
         if (ReferenceEquals(Focused, this)) Focused = null;
         base.OnDetachedFromVisualTree(e);
@@ -358,7 +358,7 @@ public sealed class EditorSurface : Control
         base.OnPropertyChanged(change);
         if (change.Property == DocumentProperty)
         {
-            SubscribeDocument(change.GetOldValue<DocumentModel?>());
+            if (change.GetOldValue<DocumentModel?>() is { } old) old.Changed -= OnDocumentChanged;
             SubscribeDocument(change.GetNewValue<DocumentModel?>());
             InvalidateLineCache();
             ClampScrollToDocument();
@@ -368,12 +368,12 @@ public sealed class EditorSurface : Control
         else if (change.Property == CaretOffsetProperty)
         {
             _desiredCol = -1;
-            EnsureCaretVisible();
+            if (IsVisible) EnsureCaretVisible();
             // 光标离开原来的词 → 候选列表已无意义。主动收起来，避免它挂在屏幕上不动。
             HideCompletion();
             // 括号配对也在光标变化时就重算，而不是留到 Render ——
             // 这样自检能直接读到配对结果，不必先想办法催一帧渲染出来。
-            UpdateBracketMatch();
+            if (IsVisible) UpdateBracketMatch();
         }
     }
 

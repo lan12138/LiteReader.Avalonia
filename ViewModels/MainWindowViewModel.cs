@@ -189,12 +189,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    public Func<IReadOnlyList<DocumentTabViewModel>, Task<bool>>? ConfirmMarkdownClose { get; set; }
+
+    internal Task<bool> CanCloseAsync(IEnumerable<DocumentTabViewModel> tabs)
+    {
+        var dirty = tabs.Where(t => t.IsMarkdownDocument && t.Document.IsDirty).ToArray();
+        return dirty.Length > 0 && ConfirmMarkdownClose != null
+            ? ConfirmMarkdownClose(dirty) : Task.FromResult(true);
+    }
+
     [RelayCommand]
-    private void CloseTab(DocumentTabViewModel? tab)
+    private async Task CloseTabAsync(DocumentTabViewModel? tab)
     {
         tab ??= SelectedTab;
-        if (tab is null) return;
+        if (tab is null || !await CanCloseAsync([tab])) return;
         int idx = Tabs.IndexOf(tab);
+        if (idx < 0) return;
         Tabs.Remove(tab);
         SelectedTab = Tabs.Count > 0 ? Tabs[Math.Clamp(idx, 0, Tabs.Count - 1)] : null;
         StatusText = "已关闭标签";
@@ -209,14 +219,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     /// <summary>关闭该标签右侧的全部标签（不含自己）。</summary>
     [RelayCommand]
-    private void CloseTabsToRight(DocumentTabViewModel? tab)
+    private async Task CloseTabsToRightAsync(DocumentTabViewModel? tab)
     {
         tab ??= SelectedTab;
         if (tab is null) return;
         int idx = Tabs.IndexOf(tab);
         if (idx < 0) return;
+        var targets = Tabs.Skip(idx + 1).ToArray();
+        if (!await CanCloseAsync(targets)) return;
         int removed = 0;
-        for (int i = Tabs.Count - 1; i > idx; i--) { Tabs.RemoveAt(i); removed++; }
+        foreach (var target in targets) if (Tabs.Remove(target)) removed++;
         if (removed == 0) { StatusText = "右侧没有可关闭的标签"; return; }
         SelectedTab = tab;
         StatusText = $"已关闭右侧 {removed} 个标签";
@@ -224,26 +236,30 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     /// <summary>关闭该标签左侧的全部标签（不含自己）。</summary>
     [RelayCommand]
-    private void CloseTabsToLeft(DocumentTabViewModel? tab)
+    private async Task CloseTabsToLeftAsync(DocumentTabViewModel? tab)
     {
         tab ??= SelectedTab;
         if (tab is null) return;
         int idx = Tabs.IndexOf(tab);
         if (idx < 0) return;
         if (idx == 0) { StatusText = "左侧没有可关闭的标签"; return; }
-        for (int i = idx - 1; i >= 0; i--) Tabs.RemoveAt(i);
+        var targets = Tabs.Take(idx).ToArray();
+        if (!await CanCloseAsync(targets)) return;
+        foreach (var target in targets) Tabs.Remove(target);
         SelectedTab = tab;
         StatusText = $"已关闭左侧 {idx} 个标签";
     }
 
     /// <summary>关闭全部标签。</summary>
     [RelayCommand]
-    private void CloseAllTabs()
+    private async Task CloseAllTabsAsync()
     {
         if (Tabs.Count == 0) { StatusText = "没有打开的标签"; return; }
-        int n = Tabs.Count;
-        Tabs.Clear();
-        SelectedTab = null;
+        var targets = Tabs.ToArray();
+        if (!await CanCloseAsync(targets)) return;
+        int n = targets.Length;
+        foreach (var target in targets) Tabs.Remove(target);
+        SelectedTab = Tabs.LastOrDefault();
         StatusText = $"已关闭全部 {n} 个标签";
     }
 
@@ -378,7 +394,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
 
             var tab = new DocumentTabViewModel(new DocumentModel());
-            tab.CloseCommand = new RelayCommand(() => CloseTab(tab));
+            tab.CloseCommand = new AsyncRelayCommand(() => CloseTabAsync(tab));
             tab.Load(full);
             Tabs.Add(tab);
             SelectedTab = tab;

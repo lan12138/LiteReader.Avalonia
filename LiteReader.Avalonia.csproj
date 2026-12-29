@@ -90,6 +90,9 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.22" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.22" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.*" />
+    <!-- 2026-12-29 从 MD 项目搬入 Markdown/ + Models/ 纯逻辑核心（MdCore/），保持 MD.* 命名空间。
+         主题色仍采用 LiteReader 的 ThemeService / ThemeDictionaries，不启用 MD 主题。 -->
+    <PackageReference Include="Markdig" Version="0.41.3" />
   </ItemGroup>
 
   <!--

@@ -48,7 +48,8 @@ internal static class FileAssociation
     [
         ".cs", ".cpp", ".cc", ".c", ".h", ".hpp", ".py", ".js", ".ts",
         ".java", ".go", ".rs", ".sql", ".json", ".xml", ".yml", ".yaml",
-        ".md", ".txt", ".log", ".ini", ".sh", ".ps1", ".bat",
+        ".md", ".markdown", ".mdown", ".mkd", ".mkdn", ".mdwn", ".mdtxt", ".mdtext", ".qmd", ".mdx",
+        ".txt", ".log", ".ini", ".sh", ".ps1", ".bat",
     ];
 
     /// <summary>Windows 上「应用程序」注册项的路径（不含 HKCU 前缀）。</summary>

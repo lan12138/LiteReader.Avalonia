@@ -77,7 +77,7 @@ using LiteReader.Views;
 
 namespace LiteReader.Diagnostics;
 
-public static class SelfTest
+public static partial class SelfTest
 {
     public static bool Requested(string[] args) => Array.IndexOf(args, "--selftest") >= 0;
 
@@ -137,6 +137,12 @@ public static class SelfTest
         failures += WindowChromeSmoke();
         failures += IconSmoke(window);
         failures += ThemeKeySmoke();
+        failures += await MarkdownSmokeAsync(window, vm, outDir);
+        if (vm.SelectedTab?.MarkdownPreview == true)
+        {
+            window.ToggleMarkdown();
+            await PumpAsync();
+        }
         failures += await EditSmokeAsync(window, vm);
         failures += await FeatureSmokeAsync(window, vm, outDir);
         failures += await ToolsSmokeAsync(window, vm);

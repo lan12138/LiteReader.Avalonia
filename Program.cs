@@ -1,5 +1,9 @@
 // LiteReader · Avalonia 跨平台版 —— 入口
-// 作者：hujie  创建：2026-09-18  修改：2026-12-24
+// 作者：hujie  创建：2026-09-18  修改：2026-12-29
+//
+// 修订说明（2026-12-29 · 搬入 MD 核心）：
+//   新增 --md-check 无窗口自检分支（Diagnostics/MdCoreCheck），验证 MD 解析核心在 AOT 下可用；
+//   主题色仍采用 LiteReader 的 ThemeService / ThemeDictionaries。
 //
 // 修订说明（2026-12-24 · Windows Server 兼容与启动失败可见化）：
 //   1) 新增 Diagnostics/StartupGuard：
@@ -53,6 +57,7 @@ internal static class Program
         // 纯逻辑自检：不创建窗口、不需要显示环境
         if (EditFuzz.Requested(args)) return EditFuzz.Run(args);
         if (EditFuzz.BenchRequested(args)) return EditFuzz.RunBench();
+        if (MdCoreCheck.Requested(args)) return MdCoreCheck.Run(MdCoreCheck.FileArg(args));
 
         // 诊断模式（--diag）：不开窗口，只输出环境与依赖报告
         if (StartupGuard.DiagRequested(args)) return StartupGuard.RunDiag(args);

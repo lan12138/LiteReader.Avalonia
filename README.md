@@ -1,10 +1,10 @@
 # LiteReader
 
-> 作者：lanjue12138　创建：2026-09-18　最近更新：2026-09-22
+> 作者：lanjue12138　创建：2026-09-18　最近更新：2026-12-29
 > 本仓库根目录即工程目录（产物名为 `LiteReader`）
 
 **LiteReader** 是一个 VS Code 风格的**轻量级本地代码阅读 / 编辑工具** —— 打开即看、随开随关，
-不卡顿、不占资源，代码着色美观，支持多套深色 / 亮色主题、代码补全与跳转定义。
+不卡顿、不占资源，代码着色美观，支持多套深色 / 亮色主题、代码补全与跳转定义。打开 Markdown 文件即可直接编辑排版后的内容。
 
 技术上是一个 **.NET 10 + Avalonia 11.3** 的 XAML / MVVM 桌面应用。渲染策略是
 **外壳用框架控件、编辑区自绘** —— 既有现代 UI 框架带来的控件完整度与主题一致性，
@@ -56,7 +56,8 @@
 | **编辑** | 多标签、操作式撤销栈、增量行索引、多编码识别与**原编码回写** |
 | **工具** | 查找、跳转定义、代码补全、双击分词高亮、自绘滑动导航条 |
 | **桌面集成** | 单实例 + 文件转发、注册为「打开方式」、在文件目录打开终端 |
-| **发布** | Windows x64 Native AOT —— `LiteReader.exe` + 3 个原生 dll，共约 **37.4 MiB** |
+| **Markdown** | 所见即所得编辑、标题大纲、任务列表、代码块与表格，`Ctrl+E` 查看源码 |
+| **发布** | Windows x64 Native AOT，分发 `LiteReader.exe` 和 3 个原生 DLL |
 | **开销** | 启动约 **0.7 s**（进程起 → 窗口可见），工作集约 **139 MB** |
 
 ### 1.3 运行环境与开销
@@ -108,6 +109,21 @@
 - **多编码识别与原编码回写**：UTF-8 / UTF-8 BOM / UTF-16 LE / UTF-16 BE / GBK(936)，
   保存时按**原编码**写回，不破坏文件
 - 多标签，重复打开同一文件会聚焦到已有标签（而不是开第二个）
+
+### Markdown 所见即所得编辑
+
+打开 `.md` 文件后，直接点标题、段落、引用、列表项、代码或表格单元格即可输入。通过工具栏右侧的「源码」、菜单「视图」或 `Ctrl+E` 切换到源码编辑。两种模式共用文档、选区和撤销历史，`Ctrl+S` 会保存为 Markdown。
+
+![Markdown 所见即所得编辑示例](docs/screenshots/markdown.png)
+
+- 选中文字后，可在工具栏设置加粗、斜体、删除线、高亮、行内代码和链接。
+- 在列表或引用中按 `Enter` 续写，空条目再按一次即可退出。单击任务框可勾选或取消。
+- 在独立的起始围栏后按 `Enter` 补全代码块。代码区支持自动缩进、复制和语法高亮。在表格里用 `Tab` / `Shift+Tab` 切换单元格，`Enter` 在格内换行。`Ctrl+Enter` 离开代码块或表格。
+- 未打开文件夹时，左侧显示标题大纲。`Ctrl+单击` 可跳到文内标题、打开本地 Markdown 文件或在浏览器中打开 HTTP(S) 链接。
+- 支持单独成段的本地位图和内嵌 Base64 位图。远程图片不会自动下载，行内图片显示替代文字。HTML 块、公式和 Mermaid 图保留为文本或代码。
+- 编辑会保留原文件的编码、BOM 和换行习惯。如果原编码无法表示新增字符，保存会中止并提示。复杂嵌套、链接目标、YAML 元数据和跨结构选区可切到源码处理。
+
+如果打开 `.md` 后看不到模式切换按钮，请检查启动的 `LiteReader.exe` 路径。新版使用独立的单实例通道，避免旧窗口接收新版打开的文件。
 
 ### 查找
 
@@ -187,7 +203,7 @@
 | **文件** | 打开文件…（`Ctrl+O`）/ 打开文件夹…（`Ctrl+Shift+O`）/ 保存（`Ctrl+S`）/ 关闭当前标签（`Ctrl+W`）/ 退出 |
 | **编辑** | 撤销 / 重做 / 剪切 / 复制 / 粘贴 / 全选 / 查找…（`Ctrl+F`）/ 查找下一个（`F3`）/ 查找上一个（`Shift+F3`） |
 | **导航** | 跳转到定义（`F12`，也可 `Ctrl+单击`） |
-| **视图** | 主题（5 套）/ 代码补全开关 / 放大字号 / 缩小字号 / 恢复默认字号 |
+| **视图** | 主题（5 套）/ Markdown 源码与所见即所得切换 / 代码补全开关 / 放大字号 / 缩小字号 / 恢复默认字号 |
 | **工具** | 在文件所在目录打开终端（`Ctrl+Alt+T`）/ 注册为「打开方式」… |
 | **帮助** | 关于 LiteReader |
 
@@ -197,6 +213,8 @@
 |---|---|
 | `Ctrl + O` / `Ctrl + Shift + O` | 打开文件 / 打开文件夹 |
 | `Ctrl + S` / `Ctrl + W` | 保存 / 关闭当前标签 |
+| `Ctrl + E` | 切换 Markdown 所见即所得和源码 |
+| `Ctrl + B` / `Ctrl + I` / `Ctrl + K` | 在 Markdown 中加粗 / 斜体 / 插入链接 |
 | `Ctrl + F` | 打开查找条（再按一次收起） |
 | `F3` / `Shift + F3` | 查找下一个 / 上一个（**循环**） |
 | `Enter` / `Shift + Enter`（查找框内） | 同上 |
@@ -235,6 +253,7 @@
 
 | 模式 | 扩展名 | 特殊行为 |
 |---|---|---|
+| **Markdown** | `.md` `.markdown` `.mdown` `.mkdn` `.mkd` `.mdwn` `.mdtxt` `.mdtext` `.qmd` `.mdx` | 按 Markdown 语法解析，文档中的脚本和组件不会执行 |
 | **SQL** | `.sql` `.ddl` `.dml` `.pks` `.pkb` | `BEGIN` / `END` / `CASE` 当块括号（参与嵌套深度与配对高亮） |
 | **Python** | `.py` `.pyw` `.pyi` | 三引号块字符串着色；独立的补全词表 |
 | **标记语言** | `.html` `.htm` `.xhtml` `.xml` `.xaml` `.axaml` `.aspx` `.ascx` `.cshtml` `.vbhtml` `.svg` `.xsd` `.xsl` `.config` `.csproj` `.props` `.targets` `.resx` `.plist` | 标签着色；`<script>`(JS) / `<style>`(CSS) / `<% %>` 分别着色 |
@@ -273,6 +292,7 @@
 |---|---|---|
 | UI 框架 | **Avalonia 11.3.22** | 跨平台 XAML 框架 |
 | 语言 / 运行时 | **C# 13 / .NET 10** | `net10.0` |
+| Markdown | Markdig 0.41.3 | 源码位置映射、块结构和行内样式 |
 | UI 写法 | **XAML + MVVM**（CommunityToolkit.Mvvm 8.x） | 编译期绑定（`AvaloniaUseCompiledBindingsByDefault`） |
 | 渲染策略 | 外壳用框架控件，编辑区自绘 | 自绘控件 = `Control.Render(DrawingContext)` |
 | 配置格式 | `System.Text.Json` **源生成器** | 裁剪下零告警（不能用反射版） |
@@ -298,12 +318,13 @@ Avalonia 的 `UsePlatformDetect()` 自动选后端，**业务代码里不需要�
 ```
 LiteReader.Avalonia/            ← 本仓库根目录
 ├── LiteReader.Avalonia.csproj    net10.0 / WinExe / PublishTrimmed+TrimMode=partial / ApplicationIcon
-├── publish-aot.ps1               Native AOT 发布脚本（唯一被验证过的发布方式）
+├── MdCore/                       从 MD 迁移的解析、文本映射、编辑规则和编码检测
 ├── Program.cs                    入口 · AppBuilder · 无窗口诊断提前返回 · 单实例门禁
 ├── App.axaml(.cs)                应用装配 · 配置载入 · 命令行文件参数 · 单实例接收端
 ├── Assets/                       appicon.ico（→ PE 资源段）+ icon.png（→ Window.Icon / Linux 图标）
 ├── Models/                       ── 纯逻辑，可单测 ──
 │   ├── DocumentModel.cs          文本 + 增量行索引 + 操作式撤销栈 + 跨行着色状态 + 函数名索引
+│   ├── MarkdownBuffer.cs         Markdown 片段、光标映射、最小范围回写
 │   ├── SyntaxHighlighter.cs      逐行分词着色 + 彩虹括号 + SQL 词括号
 │   ├── LanguageMode.cs           按扩展名判语言
 │   ├── BracketMatcher.cs         括号配对（含 SQL 的 BEGIN/END/CASE）
@@ -324,6 +345,7 @@ LiteReader.Avalonia/            ← 本仓库根目录
 ├── ViewModels/                   标签 / 文件树 / 主窗口（标签·主题·查找·工具·状态栏）
 ├── Views/
 │   ├── MainWindow.axaml(.cs)     外壳：菜单 + 文件树 + 标签栏 + 查找条 + 状态栏
+│   ├── MarkdownSurface*.cs       所见即所得编辑、文本布局、位图、输入法和选区
 │   └── EditorSurface.cs          自绘可编辑编辑器：行号槽 · 分段着色 · 配对高亮 ·
 │                                 分词标记底色 · 右侧导航条 · 自绘补全面板 · 右键菜单 ·
 │                                 键盘/输入/剪贴板/滚轮内核 · 括号自动配对
@@ -357,16 +379,21 @@ LiteReader.Avalonia/            ← 本仓库根目录
 dotnet build LiteReader.Avalonia.csproj -c Release
 
 # 直接运行（可带文件路径）
-dotnet run -- <可选的文件路径>
+dotnet run -- README.md
 
-# 发布（推荐，也是唯一被验证过的发布方式）
-powershell -ExecutionPolicy Bypass -File publish-aot.ps1
+# 无窗口检查与控件自检
+dotnet run -c Release --no-build -- --md-check README.md
+dotnet run -c Release --no-build -- --selftest README.md --software-render --selftest-out obj/md-ui
+
+# 在已配置 MSVC 与 Windows SDK 的 x64 开发者 PowerShell 中发布
+dotnet publish LiteReader.Avalonia.csproj -c Release -r win-x64 -o dist-win-x64 `
+    -p:PublishAot=true -p:IlcUseEnvironmentalTools=true -p:DebugType=none `
+    -p:CopyOutputSymbolsToPublishDirectory=false
 #   -> dist-win-x64/
-#        LiteReader.exe  libSkiaSharp.dll  libHarfBuzzSharp.dll  av_libglesv2.dll   (37.4 MiB)
+#        LiteReader.exe  libSkiaSharp.dll  libHarfBuzzSharp.dll  av_libglesv2.dll
 ```
 
-> ★ **不要手写 `dotnet publish -p:PublishAot=true`** —— 在本机会失败，而且报错不会直接指向真正的原因。
-> `publish-aot.ps1` 已经处理掉这两件事（细节写在脚本头部注释）：
+> 以下说明仅适用于维护者本机的 `publish-aot.ps1`。这份脚本依赖本机环境，未随仓库分发。
 >
 > 1. **工具链发现走不通**：ILC 默认调用自带的 `findvcvarsall.bat`，
 >    它内部会 `call vcvarsall.bat` → `reg.exe`，而**本机安全策略禁止启动 `reg.exe`**。
@@ -404,12 +431,13 @@ LiteReader.exe path/to/file.cs     # 直接打开文件
 
 ### 8.2 诊断参数（开发用）
 
-内置三个不需要人工操作的诊断模式：
+可从命令行运行以下自检。
 
 | 参数 | 作用 | 需要窗口 |
 |---|---|---|
 | `--fuzz <n>` | 差分模糊对拍：把编辑操作逐步与行索引 / 着色状态对拍 | 否 |
 | `--bench-edit` | 编辑内核性能基准 | 否 |
+| `--md-check [文件]` | 测试 Markdown 解析、编辑和编码回写，可附加只读样本。报告位于运行目录的 `mdcore-check.txt` | 否 |
 | `--selftest` | 视觉回归 + 逻辑断言 + 真实控件上的闭环 | **是** |
 
 诊断参数会**绕开单实例门禁**（否则「程序已开着时再跑诊断」会被转发出去、然后自己退出），
@@ -462,7 +490,8 @@ LiteReader.exe path/to/file.cs     # 直接打开文件
 | 7 | **双击分词高亮 / 右侧滑动导航条 / 右键菜单** |
 | 8 | **窗口外框跟随主题 + 图标资源** |
 | 9 | 跨行块注释与跨行字符串续行的文档级状态机 |
-| 10 | 开发自检体系（`--fuzz` / `--bench-edit` / `--selftest`，**305 条断言**） |
+| 10 | 开发自检体系（`--fuzz` / `--bench-edit` / `--selftest` / `--md-check`） |
+| 11 | Markdown 所见即所得编辑、源码切换、大纲导航与原编码保存 |
 
 ### 待做
 

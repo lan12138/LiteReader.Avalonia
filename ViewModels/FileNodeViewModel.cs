@@ -178,7 +178,8 @@ public sealed partial class FileNodeViewModel : ObservableObject
                 or ".editorconfig" or ".env" or ".gitignore" or ".gitattributes"
                 => FileNodeKind.Markup,
 
-            ".md" or ".markdown" or ".txt" or ".rst" or ".log" or ".csv" or ".tsv"
+            ".md" or ".markdown" or ".mdown" or ".mkdn" or ".mkd" or ".mdwn" or ".mdtxt" or ".mdtext" or ".qmd" or ".mdx"
+            or ".txt" or ".rst" or ".log" or ".csv" or ".tsv"
                 or ".tex" or ".pdf" or ".doc" or ".docx" or ".odt" or ".rtf"
                 or ".xls" or ".xlsx" or ".ppt" or ".pptx"
                 => FileNodeKind.Document,

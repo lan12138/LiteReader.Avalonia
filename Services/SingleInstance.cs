@@ -14,8 +14,8 @@
 //   不依赖窗口系统的任何能力。
 //
 // 现在的机制（两个名字，一个管「谁先来的」，一个管「怎么说话」）：
-//   ① 命名互斥体 `LiteReader.SingleInstance.v1` —— 首次创建者就是第一实例（三平台都支持）；
-//   ② 命名管道   `LiteReader.SingleInstance.v1` —— 第一实例在后台线程上收，
+//   ① 命名互斥体 `LiteReader.SingleInstance.v2` —— 首次创建者就是第一实例（三平台都支持）；
+//   ② 命名管道   `LiteReader.SingleInstance.v2` —— 第一实例在后台线程上收，
 //      后来者把「要打开的文件」按二进制帧写进去就退出。
 //
 // 为什么不用 TCP 回环端口：端口会被占、会被防火墙问、多用户下还会互相打架。
@@ -38,11 +38,11 @@ namespace LiteReader.Services;
 
 internal static class SingleInstance
 {
-    /// <summary>判重用的名字。改这个字符串等于把所有老实例当成另一程序（升级时才会想改）。</summary>
-    public const string MutexName = "LiteReader.SingleInstance.v1";
+    /// <summary>v1 的旧窗口不支持 Markdown，不能让它接管新版打开的文件。</summary>
+    public const string MutexName = "LiteReader.SingleInstance.v2";
 
     /// <summary>转发通道的名字。</summary>
-    public const string PipeName = "LiteReader.SingleInstance.v1";
+    public const string PipeName = MutexName;
 
     /// <summary>单条消息最多接受多少个路径 —— 纯粹是防呆，正常不会超过个位数。</summary>
     private const int MaxPathsPerMessage = 4096;

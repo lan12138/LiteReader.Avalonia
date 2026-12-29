@@ -93,6 +93,7 @@ public partial class MainWindow : Window
         if (DataContext is not MainWindowViewModel vm) return;
         vm.PickFilesAsync = PickFilesAsync;
         vm.PickFolderAsync = PickFolderAsync;
+        vm.ConfirmMarkdownClose = ConfirmMarkdownCloseAsync;
         vm.PropertyChanged += OnViewModelPropertyChanged;
 
         // 编辑区右键菜单的反馈（「已在命令提示符中打开」「没找到定义」）从这里进状态栏。
@@ -121,14 +122,19 @@ public partial class MainWindow : Window
 
         switch (e.Key)
         {
-            case Key.F12:
+            case Key.E when e.KeyModifiers == KeyModifiers.Control && vm.SelectedTab?.IsMarkdownDocument == true:
+                ToggleMarkdown();
+                e.Handled = true;
+                break;
+
+            case Key.F12 when vm.SelectedTab?.MarkdownPreview != true:
                 GoToDefinition(vm);
                 e.Handled = true;
                 break;
 
             case Key.Escape when vm.FindVisible:
                 vm.CloseFindCommand.Execute(null);
-                EditorSurface.Focused?.Focus();
+                FocusEditor();
                 e.Handled = true;
                 break;
         }
@@ -195,8 +201,70 @@ public partial class MainWindow : Window
         return false;
     }
 
-    private void OnClosing(object? sender, WindowClosingEventArgs e)
+    private bool _closeApproved, _confirmingClose;
+    private async Task<bool> ConfirmMarkdownCloseAsync(IReadOnlyList<DocumentTabViewModel> tabs)
     {
+        if (_confirmingClose) return false;
+        _confirmingClose = true;
+        try
+        {
+            var save = new Button { Content = tabs.Count == 1 ? "保存" : "全部保存", IsDefault = true };
+            var discard = new Button { Content = "不保存" };
+            var cancel = new Button { Content = "取消", IsCancel = true };
+            var dialog = new Window
+            {
+                Title = "保存 Markdown 更改", Width = 420, SizeToContent = SizeToContent.Height,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, CanResize = false,
+                Content = new StackPanel
+                {
+                    Spacing = 20, Margin = new Thickness(20),
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = tabs.Count == 1 ? $"关闭前保存“{tabs[0].Document.FileName}”的更改吗？"
+                                : $"关闭前保存 {tabs.Count} 份 Markdown 文档的更改吗？",
+                            TextWrapping = Avalonia.Media.TextWrapping.Wrap
+                        },
+                        new StackPanel
+                        {
+                            Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8,
+                            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
+                            Children = { save, discard, cancel }
+                        }
+                    }
+                }
+            };
+            save.Click += (_, _) => dialog.Close(true);
+            discard.Click += (_, _) => dialog.Close(false);
+            cancel.Click += (_, _) => dialog.Close();
+            bool? answer = await dialog.ShowDialog<bool?>(this);
+            if (answer == null) return false;
+            if (answer.Value)
+                foreach (var tab in tabs) tab.Document.Save();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Report("无法保存，已取消关闭：" + ex.Message);
+            return false;
+        }
+        finally { _confirmingClose = false; }
+    }
+
+    private async void OnClosing(object? sender, WindowClosingEventArgs e)
+    {
+        if (!_closeApproved && DataContext is MainWindowViewModel vm
+            && vm.Tabs.Any(tab => tab.IsMarkdownDocument && tab.Document.IsDirty))
+        {
+            e.Cancel = true;
+            if (await vm.CanCloseAsync(vm.Tabs))
+            {
+                _closeApproved = true;
+                Close();
+            }
+            return;
+        }
         // 两个静态事件都必须退订：它们活在进程级对象上，不退订就会把窗口（及其整棵可视树）留住。
         EditorSurface.StatusReported -= Report;
         if (ThemeService.Current is { } themes) themes.Changed -= ApplyChrome;
@@ -229,7 +297,8 @@ public partial class MainWindow : Window
                     {
                         Patterns = ["*.cs", "*.cpp", "*.cc", "*.c", "*.h", "*.hpp", "*.py", "*.js", "*.ts",
                                     "*.java", "*.go", "*.rs", "*.sql", "*.json", "*.xml", "*.yml", "*.yaml",
-                                    "*.md", "*.txt", "*.log", "*.ini", "*.sh", "*.ps1", "*.bat"],
+                                    "*.md", "*.markdown", "*.mdown", "*.mkd", "*.mkdn", "*.mdwn", "*.mdtxt", "*.mdtext",
+                                    "*.qmd", "*.mdx", "*.txt", "*.log", "*.ini", "*.sh", "*.ps1", "*.bat"],
                     },
                     FilePickerFileTypes.All,
                 ],
@@ -271,17 +340,64 @@ public partial class MainWindow : Window
 
     // ---------------- 编辑菜单路由 ----------------
 
-    private void OnUndoClick(object? sender, RoutedEventArgs e) => Invoke("撤销", ed => ed.Undo());
+    private T? ActiveSurface<T>() where T : Control =>
+        TabsHost.GetVisualDescendants().OfType<T>().FirstOrDefault(c => c.IsVisible && c.DataContext == TabsHost.SelectedItem);
 
-    private void OnRedoClick(object? sender, RoutedEventArgs e) => Invoke("重做", ed => ed.Redo());
+    private void FocusEditor()
+    {
+        if (ActiveSurface<MarkdownSurface>() is { } markdown) markdown.Focus();
+        else ActiveSurface<EditorSurface>()?.Focus();
+    }
 
-    private void OnCutClick(object? sender, RoutedEventArgs e) => Invoke("剪切", ed => ed.Cut());
+    private void OnOutlineClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: MD.Models.OutlineNode node }) return;
+        if (ActiveSurface<MarkdownSurface>() is not { } md) return;
+        md.Focus();
+        md.ScrollToBlock(node.BlockIndex);
+    }
 
-    private void OnCopyClick(object? sender, RoutedEventArgs e) => Invoke("复制", ed => ed.Copy());
+    private void OnFormatClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string tag } || ActiveSurface<MarkdownSurface>() is not { } md) return;
+        md.Focus();
+        if (tag == "link") md.RunCommand(Key.K);
+        else md.Format(tag);
+    }
 
-    private void OnPasteClick(object? sender, RoutedEventArgs e) => Invoke("粘贴", ed => ed.Paste());
+    private void OnToggleMarkdownPreviewClick(object? sender, RoutedEventArgs e) => ToggleMarkdown();
 
-    private void OnSelectAllClick(object? sender, RoutedEventArgs e) => Invoke("全选", ed => ed.SelectAll());
+    internal void ToggleMarkdown()
+    {
+        if (DataContext is not MainWindowViewModel vm) return;
+        DocumentTabViewModel? tab = vm.SelectedTab;
+        if (tab is null || !tab.IsMarkdownDocument) return;
+        if (tab.MarkdownPreview)
+        {
+            ActiveSurface<MarkdownSurface>()?.SyncVisiblePosition();
+            tab.FirstVisibleLine = Math.Max(0, tab.Document.LineIndexOf(tab.CaretOffset) - 5);
+        }
+        tab.ToggleMarkdownPreview();
+        Report($"Markdown · {tab.MarkdownMode}    Ctrl+E 切换");
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (vm.SelectedTab != tab) return;
+            FocusEditor();
+            ActiveSurface<MarkdownSurface>()?.RevealSelection();
+        }, Avalonia.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void OnUndoClick(object? sender, RoutedEventArgs e) => Invoke(Key.Z, "撤销", ed => ed.Undo());
+
+    private void OnRedoClick(object? sender, RoutedEventArgs e) => Invoke(Key.Y, "重做", ed => ed.Redo());
+
+    private void OnCutClick(object? sender, RoutedEventArgs e) => Invoke(Key.X, "剪切", ed => ed.Cut());
+
+    private void OnCopyClick(object? sender, RoutedEventArgs e) => Invoke(Key.C, "复制", ed => ed.Copy());
+
+    private void OnPasteClick(object? sender, RoutedEventArgs e) => Invoke(Key.V, "粘贴", ed => ed.Paste());
+
+    private void OnSelectAllClick(object? sender, RoutedEventArgs e) => Invoke(Key.A, "全选", ed => ed.SelectAll());
 
     // ---------------- 查找条 ----------------
 
@@ -299,7 +415,7 @@ public partial class MainWindow : Window
 
             case Key.Escape:
                 vm.CloseFindCommand.Execute(null);
-                EditorSurface.Focused?.Focus();     // 关掉查找条后把焦点还给编辑区
+                FocusEditor();     // 关掉查找条后把焦点还给编辑区
                 e.Handled = true;
                 break;
         }
@@ -333,9 +449,15 @@ public partial class MainWindow : Window
             : $"未找到 {name} 的定义（本功能是单文件内的启发式查找，不做语义解析）");
     }
 
-    private void Invoke(string name, Action<EditorSurface> action)
+    private void Invoke(Key key, string name, Action<EditorSurface> action)
     {
-        EditorSurface? ed = EditorSurface.Focused;
+        if (ActiveSurface<MarkdownSurface>() is { } md)
+        {
+            md.Focus();
+            md.RunCommand(key);
+            return;
+        }
+        EditorSurface? ed = ActiveSurface<EditorSurface>();
         if (ed is null)
         {
             Report($"{name}：请先点击编辑区获得焦点");
