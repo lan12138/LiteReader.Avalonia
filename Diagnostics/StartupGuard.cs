@@ -132,8 +132,9 @@ internal static class StartupGuard
         Write($"参数: {(args.Length == 0 ? "(无)" : string.Join(" ", args))}");
         Write($"进程: {(Environment.ProcessPath ?? "?")} ({RuntimeInformation.ProcessArchitecture})");
         Write($"系统: {RuntimeInformation.OSDescription} | 版本={Environment.OSVersion.Version} | 交互式={_interactive}");
-        Write($"环境: WindowsServer={IsWindowsServer} 虚拟机={IsVirtualMachine} 远程桌面={IsRemoteSession}");
-        Write($"渲染: {(UseSoftwareRendering ? "Software + RedirectionSurface" : "AngleEgl(失败自动回退 Software)")} | 原因: {RenderReason}");
+        if (OperatingSystem.IsWindows())
+            Write($"环境: WindowsServer={IsWindowsServer} 虚拟机={IsVirtualMachine} 远程桌面={IsRemoteSession}");
+        Write($"渲染: {RenderPlan} | 原因: {RenderReason}");
         Write($"日志目录: {LogDirectory}");
         Mark("B8 begin done");
     }
@@ -169,10 +170,20 @@ internal static class StartupGuard
         }
         catch { }
         Write($"[FATAL] {context}: {exception}");
+        if (!OperatingSystem.IsWindows())
+        {
+            try { Console.Error.WriteLine($"{context}：{exception.Message}（详见 {LogPath}）"); }
+            catch { /* 控制台已关闭 */ }
+        }
         ShowFatalBox("LiteReader 启动失败", BuildFatalText(context, exception));
     }
 
     // ---------------- 渲染策略 ----------------
+
+    private static string RenderPlan => OperatingSystem.IsWindows()
+        ? UseSoftwareRendering ? "Software + RedirectionSurface" : "AngleEgl(可回退 Software)"
+        : OperatingSystem.IsLinux() ? UseSoftwareRendering ? "X11 Software" : "X11 GLX(可回退 Software)"
+        : "平台默认";
 
     /// <summary>Win32 平台选项：软件渲染 / GPU 两条固定组合（见文件头第 2 条）。</summary>
     public static Win32PlatformOptions Win32Options()
@@ -214,6 +225,11 @@ internal static class StartupGuard
         }
 
         Write("原生依赖: 缺失 " + string.Join(", ", missing));
+        if (!OperatingSystem.IsWindows())
+        {
+            Console.Error.WriteLine("缺少原生库，请完整解压发布包：" + string.Join(", ", missing));
+            return false;
+        }
         ShowFatalBox("缺少运行库文件",
             "缺少以下原生库文件：" + string.Join("、", missing) + "\n\n" +
             "请确认 LiteReader.exe 与 libSkiaSharp.dll、libHarfBuzzSharp.dll、av_libglesv2.dll " +
@@ -231,14 +247,19 @@ internal static class StartupGuard
         // 这里的同目录检查不适用。
         if (File.Exists(Path.Combine(dir, "LiteReader.dll"))) return missing;
 
-        string[] required = UseSoftwareRendering
-            ? ["libSkiaSharp.dll", "libHarfBuzzSharp.dll"]
-            : ["libSkiaSharp.dll", "libHarfBuzzSharp.dll", "av_libglesv2.dll"];
-
-        foreach (string name in required)
+        foreach (string name in NativeLibraries())
             if (!File.Exists(Path.Combine(dir, name))) missing.Add(name);
 
         return missing;
+    }
+
+    private static string[] NativeLibraries()
+    {
+        if (OperatingSystem.IsLinux()) return ["libSkiaSharp.so", "libHarfBuzzSharp.so"];
+        if (OperatingSystem.IsMacOS()) return ["libSkiaSharp.dylib", "libHarfBuzzSharp.dylib"];
+        return UseSoftwareRendering
+            ? ["libSkiaSharp.dll", "libHarfBuzzSharp.dll"]
+            : ["libSkiaSharp.dll", "libHarfBuzzSharp.dll", "av_libglesv2.dll"];
     }
 
     // ---------------- --diag 诊断报告 ----------------
@@ -256,17 +277,20 @@ internal static class StartupGuard
         sb.AppendLine("交互式会话: " + _interactive);
         sb.AppendLine("进程路径: " + (Environment.ProcessPath ?? "?"));
         sb.AppendLine("工作目录: " + AppContext.BaseDirectory);
-        sb.AppendLine("Windows Server: " + IsWindowsServer + " / 虚拟机: " + IsVirtualMachine + " / 远程桌面: " + IsRemoteSession);
-        sb.AppendLine("ProductName: " + (ReadRegistryString(CurrentVersionKey, "ProductName") ?? "(读不到)"));
-        sb.AppendLine("SMBIOS 长度: " + ReadSmbiosInfo().Length + " / 识别为虚拟机: " + IsVirtualMachine);
-        sb.AppendLine("渲染决策: " + (UseSoftwareRendering ? "Software + RedirectionSurface" : "AngleEgl(可回退 Software)") +
-                      " —— " + RenderReason);
+        if (OperatingSystem.IsWindows())
+        {
+            sb.AppendLine("Windows Server: " + IsWindowsServer + " / 虚拟机: " + IsVirtualMachine + " / 远程桌面: " + IsRemoteSession);
+            sb.AppendLine("ProductName: " + (ReadRegistryString(CurrentVersionKey, "ProductName") ?? "(读不到)"));
+            sb.AppendLine("SMBIOS 长度: " + ReadSmbiosInfo().Length + " / 识别为虚拟机: " + IsVirtualMachine);
+        }
+        if (OperatingSystem.IsLinux())
+            sb.AppendLine("X11 DISPLAY: " + (Environment.GetEnvironmentVariable("DISPLAY") ?? "未设置"));
+        sb.AppendLine($"渲染决策: {RenderPlan} —— {RenderReason}");
         sb.AppendLine();
         sb.AppendLine("同目录文件与可加载性探测:");
 
         string dir = AppContext.BaseDirectory;
-        string[] probes = ["libSkiaSharp.dll", "libHarfBuzzSharp.dll", "av_libglesv2.dll"];
-        foreach (string name in probes)
+        foreach (string name in NativeLibraries())
         {
             string path = Path.Combine(dir, name);
             bool exists = File.Exists(path);
@@ -276,7 +300,7 @@ internal static class StartupGuard
                 try
                 {
                     bool ok = NativeLibrary.TryLoad(path, out nint handle);
-                    probe = ok ? "可加载" : $"加载失败 (Win32Error=0x{Marshal.GetLastWin32Error():X8})";
+                    probe = ok ? "可加载" : "加载失败";
                     if (handle != 0) NativeLibrary.Free(handle);
                 }
                 catch (Exception ex)
@@ -286,7 +310,8 @@ internal static class StartupGuard
             }
             sb.AppendLine($"  {name,-22} 存在={exists} 探测={probe}");
         }
-        sb.AppendLine($"  LiteReader.exe         存在={File.Exists(Path.Combine(dir, "LiteReader.exe"))}");
+        string executable = OperatingSystem.IsWindows() ? "LiteReader.exe" : "LiteReader";
+        sb.AppendLine($"  {executable,-22} 存在={File.Exists(Path.Combine(dir, executable))}");
         sb.AppendLine($"  LiteReader.dll         存在={File.Exists(Path.Combine(dir, "LiteReader.dll"))}（托管版需要，AOT 版没有）");
 
         string text = sb.ToString();
@@ -515,7 +540,7 @@ internal static class StartupGuard
             sb.AppendLine(stack);
         }
         sb.AppendLine();
-        sb.AppendLine($"渲染模式：{(UseSoftwareRendering ? "Software（软件渲染）" : "GPU（ANGLE）")} —— {RenderReason}");
+        sb.AppendLine($"渲染模式：{RenderPlan} —— {RenderReason}");
         sb.AppendLine($"系统：{RuntimeInformation.OSDescription} / Server={IsWindowsServer} VM={IsVirtualMachine} RDP={IsRemoteSession}");
         sb.AppendLine($"详细日志：{LogPath}");
         return sb.ToString();

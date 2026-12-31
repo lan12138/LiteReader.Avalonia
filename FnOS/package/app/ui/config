@@ -1,0 +1,21 @@
+{
+  ".url": {
+    "litereader.main": {
+      "title": "LiteReader",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/litereader",
+      "gatewaySocket": "app.sock",
+      "url": "/app/litereader",
+      "fileTypes": [
+        "txt", "log", "md", "markdown", "csv", "tsv", "sql", "ddl", "dml", "ini",
+        "json", "jsonc", "xml", "yaml", "yml", "toml", "conf", "config", "properties",
+        "cs", "csproj", "xaml", "axaml", "c", "h", "cc", "cpp", "hpp", "java", "kt",
+        "py", "js", "mjs", "ts", "tsx", "jsx", "html", "htm", "css", "go", "rs", "php",
+        "sh", "ps1", "bat", "vue", "swift", "diff", "patch"
+      ],
+      "allUsers": false
+    }
+  }
+}

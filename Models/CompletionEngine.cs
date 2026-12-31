@@ -39,8 +39,11 @@ public static class CompletionEngine
     /// 算出候选列表。无候选时返回空列表（调用方据此隐藏补全面板）。
     /// </summary>
     public static IReadOnlyList<CompletionItem> Suggest(DocumentModel doc, int caretOffset)
+        => Suggest(doc, caretOffset, out _);
+
+    internal static IReadOnlyList<CompletionItem> Suggest(DocumentModel doc, int caretOffset, out int wordStart)
     {
-        (int _, string prefix) = WordPrefix(doc, caretOffset);
+        (wordStart, string prefix) = WordPrefix(doc, caretOffset);
         if (prefix.Length == 0) return [];
 
         var result = new List<CompletionItem>();

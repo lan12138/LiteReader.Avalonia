@@ -48,6 +48,7 @@ public partial class MainWindow : Window
         Loaded += OnLoaded;
         Opened += OnOpened;
         Closing += OnClosing;
+        Closed += OnClosed;
 
         // 隧道路由：先于焦点控件收到按键，用于实现「全局快捷键」
         AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
@@ -88,19 +89,69 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnTabMenuOpened(object? sender, RoutedEventArgs e)
+    {
+        if (sender is ContextMenu menu && e.Source == sender && DataContext is MainWindowViewModel vm)
+            PrepareDiffMenu(menu, menu.PlacementTarget?.DataContext as DocumentTabViewModel ?? vm.SelectedTab);
+    }
+
+    private static void ClearDiffMenu(ContextMenu menu)
+    {
+        if (menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.Name == "CompareFiles") is { } old)
+            menu.Items.Remove(old);
+    }
+
+    internal string DiffLabel(DocumentTabViewModel tab)
+    {
+        if (DataContext is not MainWindowViewModel vm ||
+            !vm.Tabs.Any(t => t != tab && t.Document.FileName == tab.Document.FileName)) return tab.Title;
+        string folder = Path.GetDirectoryName(tab.Document.FilePath) ?? "";
+        return tab.Title + "  ·  " + (folder.Length == 0 ? $"标签 {vm.Tabs.IndexOf(tab) + 1}" : folder);
+    }
+
+    // 标签和编辑区共用同一个入口。右键时重新取标签列表，菜单关闭即释放对其他文档的引用。
+    internal void PrepareDiffMenu(ContextMenu menu, DocumentTabViewModel? source)
+    {
+        ClearDiffMenu(menu);
+        if (DataContext is not MainWindowViewModel vm || source == null ||
+            vm.Tabs.Count < 2 || !vm.Tabs.Contains(source)) return;
+
+        var compare = new MenuItem { Name = "CompareFiles", Header = "对比差异" };
+        foreach (var target in vm.Tabs)
+        {
+            if (target == source) continue;
+            var choice = new MenuItem { Header = DiffLabel(target), Tag = target };
+            ToolTip.SetTip(choice, target.Document.FilePath);
+            choice.Click += (_, _) =>
+            {
+                if (vm.Tabs.Contains(source) && vm.Tabs.Contains(target))
+                    new DiffWindow().Compare(this, source, target);
+            };
+            compare.Items.Add(choice);
+        }
+        menu.Items.Add(compare);
+        menu.Closed += Release;
+        void Release(object? sender, RoutedEventArgs e)
+        {
+            if (e.Source != menu) return;
+            menu.Closed -= Release;
+            ClearDiffMenu(menu);
+        }
+    }
+
     private void OnLoaded(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not MainWindowViewModel vm) return;
         vm.PickFilesAsync = PickFilesAsync;
         vm.PickFolderAsync = PickFolderAsync;
-        vm.ConfirmMarkdownClose = ConfirmMarkdownCloseAsync;
+        vm.AskSaveAsync = (doc, prompt) => new SaveDialog().AskAsync(this, doc, prompt);
         vm.PropertyChanged += OnViewModelPropertyChanged;
 
         // 编辑区右键菜单的反馈（「已在命令提示符中打开」「没找到定义」）从这里进状态栏。
-        // 退订在 OnClosing —— 静态事件不退订会把窗口一直挂在事件上。
+        // 关闭可以取消，等 Closed 再退订。
         EditorSurface.StatusReported += Report;
 
-        // 换主题时外框也要跟着换。这里订阅的是静态服务，所以退订同样放在 OnClosing。
+        // 换主题时外框也要跟着换。
         if (ThemeService.Current is { } themes) themes.Changed += ApplyChrome;
     }
 
@@ -201,69 +252,34 @@ public partial class MainWindow : Window
         return false;
     }
 
-    private bool _closeApproved, _confirmingClose;
-    private async Task<bool> ConfirmMarkdownCloseAsync(IReadOnlyList<DocumentTabViewModel> tabs)
-    {
-        if (_confirmingClose) return false;
-        _confirmingClose = true;
-        try
-        {
-            var save = new Button { Content = tabs.Count == 1 ? "保存" : "全部保存", IsDefault = true };
-            var discard = new Button { Content = "不保存" };
-            var cancel = new Button { Content = "取消", IsCancel = true };
-            var dialog = new Window
-            {
-                Title = "保存 Markdown 更改", Width = 420, SizeToContent = SizeToContent.Height,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner, CanResize = false,
-                Content = new StackPanel
-                {
-                    Spacing = 20, Margin = new Thickness(20),
-                    Children =
-                    {
-                        new TextBlock
-                        {
-                            Text = tabs.Count == 1 ? $"关闭前保存“{tabs[0].Document.FileName}”的更改吗？"
-                                : $"关闭前保存 {tabs.Count} 份 Markdown 文档的更改吗？",
-                            TextWrapping = Avalonia.Media.TextWrapping.Wrap
-                        },
-                        new StackPanel
-                        {
-                            Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8,
-                            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
-                            Children = { save, discard, cancel }
-                        }
-                    }
-                }
-            };
-            save.Click += (_, _) => dialog.Close(true);
-            discard.Click += (_, _) => dialog.Close(false);
-            cancel.Click += (_, _) => dialog.Close();
-            bool? answer = await dialog.ShowDialog<bool?>(this);
-            if (answer == null) return false;
-            if (answer.Value)
-                foreach (var tab in tabs) tab.Document.Save();
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Report("无法保存，已取消关闭：" + ex.Message);
-            return false;
-        }
-        finally { _confirmingClose = false; }
-    }
+    private bool _confirmingExit, _exitApproved;
 
     private async void OnClosing(object? sender, WindowClosingEventArgs e)
     {
-        if (!_closeApproved && DataContext is MainWindowViewModel vm
-            && vm.Tabs.Any(tab => tab.IsMarkdownDocument && tab.Document.IsDirty))
+        if (e.Cancel || _exitApproved || DataContext is not MainWindowViewModel vm) return;
+        if (_confirmingExit || vm.SaveInProgress) { e.Cancel = true; return; }
+        if (!vm.Tabs.Any(t => t.Document.IsDirty)) return;
+
+        // Closing 是同步事件。先取消本次关闭，等确认通过再发起一次。
+        e.Cancel = true;
+        _confirmingExit = true;
+        try
         {
-            e.Cancel = true;
-            if (await vm.CanCloseAsync(vm.Tabs))
-            {
-                _closeApproved = true;
-                Close();
-            }
-            return;
+            await Task.Yield();
+            if (!await vm.ConfirmExitAsync()) return;
+            _exitApproved = true;
+            Close();
+        }
+        finally { _confirmingExit = _exitApproved = false; }
+    }
+
+    private void OnClosed(object? sender, EventArgs e)
+    {
+        if (DataContext is MainWindowViewModel vm)
+        {
+            vm.PropertyChanged -= OnViewModelPropertyChanged;
+            vm.AskSaveAsync = null;
+            vm.ResetFind();
         }
         // 两个静态事件都必须退订：它们活在进程级对象上，不退订就会把窗口（及其整棵可视树）留住。
         EditorSurface.StatusReported -= Report;
@@ -409,7 +425,7 @@ public partial class MainWindow : Window
         switch (e.Key)
         {
             case Key.Enter or Key.Return:
-                vm.DoFind(forward: !e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+                _ = vm.DoFindAsync(forward: !e.KeyModifiers.HasFlag(KeyModifiers.Shift));
                 e.Handled = true;
                 break;
 

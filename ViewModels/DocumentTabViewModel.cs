@@ -30,7 +30,7 @@ public sealed partial class DocumentTabViewModel : ObservableObject
     /// 这样 XAML 里写 Command="{Binding CloseCommand}" 就够了，
     /// 不必用 RelativeSource 一路回溯到 Window 的 DataContext。
     /// </summary>
-    public IRelayCommand? CloseCommand { get; set; }
+    public IAsyncRelayCommand? CloseCommand { get; set; }
 
     public string Title => Document.IsDirty ? Document.FileName + " *" : Document.FileName;
 

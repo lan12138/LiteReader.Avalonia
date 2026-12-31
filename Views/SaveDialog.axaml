@@ -1,0 +1,22 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="LiteReader.Views.SaveDialog"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        CanResize="False" CanMinimize="False" CanMaximize="False"
+        Width="460" SizeToContent="Height" Title="LiteReader"
+        Background="{DynamicResource EditorBackground}">
+  <StackPanel Margin="24,20,24,22" Spacing="10">
+    <TextBlock x:Name="Question" FontSize="18" FontWeight="SemiBold"
+               TextWrapping="Wrap" Foreground="{DynamicResource EditorForeground}" />
+    <TextBlock x:Name="PathLabel" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"
+               Opacity="0.8" Foreground="{DynamicResource EditorForeground}" />
+    <TextBlock x:Name="Detail" TextWrapping="Wrap" Foreground="{DynamicResource EditorForeground}" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,12,0,0">
+      <Button x:Name="SaveButton" Content="保存" Classes="accent" IsDefault="True"
+              MinWidth="84" HorizontalContentAlignment="Center" Click="SaveClick" />
+      <Button x:Name="DiscardButton" Content="放弃更改" Click="DiscardClick" />
+      <Button Content="取消" IsCancel="True" MinWidth="84" HorizontalContentAlignment="Center"
+              Click="CancelClick" />
+    </StackPanel>
+  </StackPanel>
+</Window>

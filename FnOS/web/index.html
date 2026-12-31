@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LiteReader</title>
+  <link rel="icon" href="/app/litereader/icon.png">
+  <link rel="stylesheet" href="/app/litereader/app.css">
+  <script defer src="/app/litereader/app.js"></script>
+</head>
+<body>
+  <aside id="side">
+    <header><img src="/app/litereader/icon.png" width="30" height="30" alt=""><strong>LiteReader</strong>
+      <button data-act="sidebar" data-icon="panel" title="收起文件列表" aria-label="收起文件列表"></button>
+    </header>
+    <div class="actions">
+      <button data-act="new" data-icon="plus">新建</button>
+      <button data-act="import" data-icon="upload" title="从电脑导入文档 (Ctrl+O)">导入</button>
+    </div>
+    <div class="label">
+      <button data-act="private" aria-pressed="true">我的文档</button>
+      <button data-act="nas" aria-pressed="false">NAS 目录</button>
+      <button data-act="refresh" data-icon="refresh" title="刷新文件列表" aria-label="刷新文件列表"></button>
+    </div>
+    <div id="folders" hidden>
+      <button data-act="authorize" data-icon="folderPlus" title="通过飞牛选择和授权一个文件夹">授权文件夹</button>
+      <a id="launchPicker" target="_blank" rel="opener" hidden>打开授权页面</a>
+      <button data-act="up" data-icon="up" hidden><span id="here"></span></button>
+    </div>
+    <nav id="files" aria-label="我的文档"></nav>
+    <footer><span id="scope" data-icon="lock">当前账号私有</span><small id="version">fnOS</small></footer>
+  </aside>
+  <button id="shade" data-act="sidebar" aria-label="收起文件列表"></button>
+  <main>
+    <header id="bar">
+      <button id="panel" data-act="sidebar" data-icon="panel" title="显示文件列表" aria-label="显示文件列表"></button>
+      <div id="tabs"></div>
+      <button data-act="new" data-icon="plus" title="新建文档" aria-label="新建文档"></button>
+      <div class="grow"></div>
+      <button data-act="theme" data-icon="sun" title="切换亮暗主题" aria-label="切换亮暗主题"></button>
+    </header>
+    <section id="tools" aria-label="编辑工具" hidden>
+      <button data-act="undo" data-icon="undo" title="撤销 (Ctrl+Z)" aria-label="撤销"></button>
+      <button data-act="redo" data-icon="redo" title="重做 (Ctrl+Shift+Z)" aria-label="重做"></button>
+      <i></i>
+      <button data-act="find" data-icon="search" title="查找和替换 (Ctrl+F)" aria-label="查找和替换"><span>查找</span></button>
+      <button data-act="wrap" data-icon="wrap" title="自动换行" aria-label="自动换行" aria-pressed="false"><span>自动换行</span></button>
+      <div class="grow"></div>
+      <button data-act="download" data-icon="download" title="下载到电脑" aria-label="下载到电脑"><span>下载</span></button>
+      <button data-act="saveas" data-icon="copy" title="另存为 (Ctrl+Shift+S)" aria-label="另存为"><span>另存为</span></button>
+      <button data-act="save" data-icon="save" class="primary" title="保存 (Ctrl+S)">保存</button>
+    </section>
+    <section id="welcome">
+      <div>
+        <div class="mark" aria-hidden="true"><b></b><b></b><b></b><img src="/app/litereader/icon.png" width="76" height="76" alt=""></div>
+        <h1>LiteReader</h1>
+        <p>在飞牛上阅读和编辑文本、代码与日志</p>
+        <div class="start">
+          <button data-act="new" class="primary" data-icon="plus">新建文档</button>
+          <button data-act="import" data-icon="upload">从电脑导入</button>
+        </div>
+        <button class="browse" data-act="nas" data-icon="folder">打开 NAS 目录</button>
+        <small>也可拖入文本文件，每个文件最大 8 MiB</small>
+      </div>
+    </section>
+    <section id="editor" hidden></section>
+    <footer id="status">
+      <span id="state" role="status">正在连接…</span><div class="grow"></div>
+      <span id="position"></span><span id="linebreak"></span><span id="encoding"></span><span id="language"></span>
+    </footer>
+  </main>
+  <input type="file" id="upload" multiple hidden>
+  <div id="drop" hidden><strong data-icon="upload">松开鼠标导入文档</strong></div>
+  <div id="context" role="menu" aria-label="文件操作" hidden></div>
+  <dialog id="compare" aria-labelledby="compareTitle">
+    <header>
+      <strong id="compareTitle" data-icon="compare">对比差异</strong>
+      <span id="diffCount" role="status"></span>
+      <div class="grow"></div>
+      <button id="previousDiff" data-icon="up" title="上一处差异 (Shift+F7)" aria-label="上一处差异"></button>
+      <button id="nextDiff" data-icon="down" title="下一处差异 (F7)" aria-label="下一处差异"></button>
+      <button id="swapDiff" data-icon="swap" title="交换左右文件" aria-label="交换左右文件"><span>交换左右</span></button>
+      <button id="closeDiff" data-icon="close" title="关闭对比 (Esc)" aria-label="关闭对比"></button>
+    </header>
+    <div id="diffNames"><span id="leftName"></span><span id="rightName"></span></div>
+    <div id="diffViews"></div>
+  </dialog>
+  <dialog id="prompt">
+    <form method="dialog">
+      <h2 id="heading"></h2>
+      <p id="question"></p>
+      <input id="filename" aria-label="文件名" maxlength="160" autocomplete="off" placeholder="文件名，例如 笔记.md">
+      <div>
+        <button value="discard" type="button" id="discard">放弃更改</button>
+        <button value="cancel" type="button" id="cancel">取消</button>
+        <button value="ok" class="primary" id="confirm">确定</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

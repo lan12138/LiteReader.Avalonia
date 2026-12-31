@@ -15,6 +15,7 @@ internal static class MarkdownChecks
         }
 
         var doc = new DocumentModel();
+        string eol = Environment.NewLine; // 无路径的内存文档使用系统换行，已有换行不变。
         MarkdownBuffer Load(string input)
         {
             doc.SetText(input, dirty: false);
@@ -42,14 +43,14 @@ internal static class MarkdownChecks
         doc.Undo();
         Check(doc.Text == m.Raw && !doc.IsDirty, "撤销后恢复干净");
         doc.Redo();
-        Check(doc.IsDirty && doc.Text.Contains("项子目"), "重做并恢复修改标记");
+        Check(doc.IsDirty && doc.Text == m.Raw.Replace("项目", "项子目"), "重做并恢复修改标记");
         m = Load(m.Raw);
         Apply(m, m.ToggleTask(m.Fields.First(f => f.Item != null)), m.Raw.Replace("[X]", "[ ]"), "切换任务框");
         m = Load("3. 三\n4. 四\n\n- [x] 完成");
         Check(m.Parsed.Blocks.First() is ListBlock { Start: 3 }, "有序列表起始编号");
-        Apply(m, m.Enter(4, 4, false), m.Raw.Replace("三", "三\r\n4. "), "有序列表续写");
+        Apply(m, m.Enter(4, 4, false), m.Raw.Replace("三", $"三{eol}4. "), "有序列表续写");
         m = Load("> - [x] 完成");
-        Apply(m, m.Enter(m.Text.Length, m.Text.Length, false), "> - [x] 完成\r\n> - [ ] ", "引用任务续写");
+        Apply(m, m.Enter(m.Text.Length, m.Text.Length, false), $"> - [x] 完成{eol}> - [ ] ", "引用任务续写");
         m = Load("- [ ] ");
         Apply(m, m.Enter(m.Text.Length, m.Text.Length, false), "", "空任务退出");
         m = Load("**aa**aa");
@@ -92,18 +93,18 @@ internal static class MarkdownChecks
         if (empty != null) Apply(m, m.Insert(empty.Start, empty.End, "空"), m.Raw.Replace("a||b", "a|空|b"), "空单元格输入");
 
         m = Load("```cs");
-        int caret = Apply(m, m.Enter(5, 5, false), "```cs\r\n\r\n```", "自动补全围栏");
+        int caret = Apply(m, m.Enter(5, 5, false), $"```cs{eol}{eol}```", "自动补全围栏");
         m = Load(doc.Text);
         Check(m.Fields.First().IsCode && m.Fields.First().Text == "", "空代码区");
         int at = m.ToSource(caret);
-        Apply(m, m.Insert(at, at, "if (ok) {"), "```cs\r\nif (ok) {\r\n```", "进入空代码区");
+        Apply(m, m.Insert(at, at, "if (ok) {"), $"```cs{eol}if (ok) {{{eol}```", "进入空代码区");
         m = Load(doc.Text);
         int end = m.Fields.First().End;
-        Apply(m, m.Enter(end, end, false), "```cs\r\nif (ok) {\r\n    \r\n```", "代码自动缩进");
+        Apply(m, m.Enter(end, end, false), $"```cs{eol}if (ok) {{{eol}    {eol}```", "代码自动缩进");
         m = Load("```\n```");
-        Apply(m, m.Insert(4, 4, "test"), "```\ntest\r\n```", "直接相邻的围栏之间输入");
+        Apply(m, m.Insert(4, 4, "test"), $"```\ntest{eol}```", "直接相邻的围栏之间输入");
         m = Load("```text\nx\n```");
-        Apply(m, m.Insert(9, 9, "\n```"), "````text\r\nx\r\n```\r\n````", "粘贴含闭栏的代码");
+        Apply(m, m.Insert(9, 9, "\n```"), $"````text{eol}x{eol}```{eol}````", "粘贴含闭栏的代码");
         m = Load("缩写 JSON，脚注[^test]，$x$ 与 &amp;、<kbd>Ctrl</kbd>。\n\n[^test]: 注解\n\n*[JSON]: 定义");
         Check(m.Fields[0].Text.Contains("JSON") && m.Fields[0].Text.Contains("[1]") && m.Fields[0].Text.Contains("x 与 &、Ctrl"),
             "缩写、脚注、数学、HTML 实体与键帽：" + m.Fields[0].Text);
@@ -170,6 +171,23 @@ internal static class MarkdownChecks
                 doc.Insert(0, "X");
                 Check(doc.IsDirty, "撤销后分叉不能误判为保存点");
             }
+
+            // 单字节 Latin-1 文档无法写入中文。失败不能改动原件，确认转存后继续保存也应保持 UTF-8。
+            File.WriteAllText(file, "# é\r", Encoding.Latin1);
+            doc.Load(file);
+            Check(doc.EncodingName == "ISO-8859-1" && doc.Text == "# é\n", "正确载入 Latin-1 和 CR 换行");
+            doc.Insert(2, "中文");
+            bool rejected = false;
+            try { doc.Save(); }
+            catch (EncoderFallbackException) { rejected = true; }
+            Check(rejected && doc.IsDirty && File.ReadAllText(file, Encoding.Latin1) == "# é\r",
+                "不支持的字符不会覆盖 Markdown 原件");
+            doc.Save(convertToUtf8: true);
+            doc.Insert(4, "!");
+            doc.Save();
+            Check(!doc.IsDirty && doc.EncodingName == "UTF-8" && !doc.HasBom
+                && File.ReadAllBytes(file).AsSpan().SequenceEqual(Encoding.UTF8.GetBytes("# 中文!é\r")),
+                "转存 Markdown 后继续保存，保留 CR 和 UTF-8 无 BOM");
         }
         finally
         {

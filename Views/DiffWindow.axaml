@@ -1,0 +1,50 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:LiteReader.Views"
+        x:Class="LiteReader.Views.DiffWindow"
+        Title="对比差异 · LiteReader" Icon="/Assets/icon.png"
+        Width="1190" Height="760" MinWidth="680" MinHeight="350"
+        Background="{DynamicResource EditorBackground}" WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="Auto,Auto,*,Auto">
+    <Border Padding="16,10" Background="{DynamicResource EditorGutterBackground}">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <TextBlock Text="对比差异" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="1" x:Name="Summary" Margin="18,0,6,0" VerticalAlignment="Center"
+                   Text="正在比较…" Opacity="0.85" TextTrimming="CharacterEllipsis"/>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+          <Button x:Name="Previous" Content="↑ 上一处" ToolTip.Tip="Shift+F7" Click="PreviousClick"/>
+          <Button x:Name="Next" Content="↓ 下一处" ToolTip.Tip="F7" Click="NextClick"/>
+          <Button x:Name="Swap" Content="交换左右" Click="SwapClick" />
+          <Button Content="返回编辑" Classes="accent" Click="CloseClick" ToolTip.Tip="Esc" />
+        </StackPanel>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="1" ColumnDefinitions="*,1,*,14" Background="{DynamicResource EditorCurrentLine}">
+      <Border Padding="14,10" BorderThickness="0,2,0,0" BorderBrush="#D76C71">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock x:Name="LeftTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock x:Name="Minus" Grid.Column="1" Margin="8,0" Foreground="{DynamicResource Rb0}" />
+        </Grid>
+      </Border>
+      <Border Grid.Column="1" Background="{DynamicResource EditorSelection}" />
+      <Border Grid.Column="2" Padding="14,10" BorderThickness="0,2,0,0" BorderBrush="#45AF82">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock x:Name="RightTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock x:Name="Plus" Grid.Column="1" Margin="8,0" Foreground="{DynamicResource TokString}" />
+        </Grid>
+      </Border>
+    </Grid>
+    <Grid Grid.Row="2" ColumnDefinitions="*,14" RowDefinitions="*,14">
+      <views:DiffSurface x:Name="Surface" Focusable="True" ClipToBounds="True" />
+      <ScrollBar x:Name="Vertical" Grid.Column="1" Orientation="Vertical" SmallChange="1" />
+      <ScrollBar x:Name="Horizontal" Grid.Row="1" Orientation="Horizontal" SmallChange="40" />
+    </Grid>
+    <Border Grid.Row="3" Padding="14,6" Background="{DynamicResource EditorGutterBackground}">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock x:Name="Message" Opacity="0.8" FontSize="12" TextTrimming="CharacterEllipsis"
+                   Text="只读快照，包含尚未保存的更改" />
+        <TextBlock Grid.Column="1" Opacity="0.7" FontSize="12" Text="F7 下一处    Shift+F7 上一处    Esc 返回" />
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

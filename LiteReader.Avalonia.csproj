@@ -6,9 +6,9 @@
 
     技术选型（2026-09-22 修订）：
       · 纯 Avalonia 11.3 + XAML + MVVM
-      · **发布形态：Windows x64 Native AOT**（用 `publish-aot.ps1` 发布）。
-        定这个形态的理由：本项目最终只服务单人、单平台（Windows），
-        而实测里 AOT 在启动 / 内存 / 体积三项全优 ——
+      · Windows x64 使用 Native AOT，Linux x64 桌面版与飞牛 FPK 使用自包含发布。
+        Linux 发布参数及飞牛网关入口见 docs/LINUX-FNOS.md。
+        以下是 Windows 上的 AOT 测量结果：
           启动（进程起→窗口可见）694 ms  vs 托管最佳 1541 ms（≈2.4×）
           工作集                     118 MB vs 托管 147 MB
           私有                       101 MB vs 110 MB
@@ -26,16 +26,14 @@
       2) 「一台机器交叉发布三平台」—— AOT 不能跨 OS 编译，直接报
            error : Cross-OS native compilation is not supported.
          → 想给三平台出 AOT 产物，必须有三个平台的构建机/CI。
-      结论：AOT 的收益是实打实的（三项全优），只要接受「4 个文件 + 只发 Windows」，
-      它就是最优解；不是「收益小所以不做」。
+      结论：保留 Windows AOT。跨系统发布 Linux 时显式关闭 AOT 与裁剪。
 
-    ⚠️ 发布前必读（否则一定失败）：
+    Windows AOT 工具链注意事项：
       AOT 的链接器需要 MSVC 与 Windows SDK 的库目录，而 ILC 默认靠自带的
       findvcvarsall.bat 去发现它们 —— 那个脚本内部会 call vcvarsall.bat → reg.exe，
       而**本机安全策略禁止启动 reg.exe**，这条路走不通。
-      → 必须用 publish-aot.ps1：它自己从注册表与文件系统推导工具链路径、
-        设好 PATH/LIB/INCLUDE，并加 -p:IlcUseEnvironmentalTools=true
-        让 ILC 跳过 findvcvarsall。原因与三个坑见该脚本头部注释。
+      → 在开发者 PowerShell 中配置好 PATH/LIB/INCLUDE，并加 -p:IlcUseEnvironmentalTools=true
+        让 ILC 跳过 findvcvarsall。具体命令见 README。
   -->
 
   <PropertyGroup>
@@ -44,6 +42,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>LiteReader</AssemblyName>
+    <Version>1.1.1</Version>
     <RootNamespace>LiteReader</RootNamespace>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
 
@@ -93,6 +92,17 @@
     <!-- 2026-12-29 从 MD 项目搬入 Markdown/ + Models/ 纯逻辑核心（MdCore/），保持 MD.* 命名空间。
          主题色仍采用 LiteReader 的 ThemeService / ThemeDictionaries，不启用 MD 主题。 -->
     <PackageReference Include="Markdig" Version="0.41.3" />
+  </ItemGroup>
+
+  <!-- 仅飞牛安装包包含网页入口。普通桌面包和 Windows AOT 不引入 ASP.NET Core。 -->
+  <PropertyGroup Condition="'$(EnableFnOS)' == 'true'">
+    <DefineConstants>$(DefineConstants);FNOS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(EnableFnOS)' == 'true'">
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(EnableFnOS)' != 'true'">
+    <Compile Remove="FnOS/**/*.cs" />
   </ItemGroup>
 
   <!--

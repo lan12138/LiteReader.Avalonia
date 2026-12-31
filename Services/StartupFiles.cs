@@ -17,6 +17,10 @@ namespace LiteReader.Services;
 
 internal static class StartupFiles
 {
+    // Linux 上读写两个不同的文件（如 a.sql 和 A.sql）时，不能合并为同一标签。
+    internal static StringComparer PathComparer { get; } =
+        OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+
     /// <summary>是不是诊断模式（带了任何一个以 `-` 开头的参数）。</summary>
     public static bool IsDiagnostic(string[] args) => args.Any(a => a.StartsWith('-'));
 
@@ -24,12 +28,14 @@ internal static class StartupFiles
     public static List<string> ExistingFiles(string[] args)
     {
         var list = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(PathComparer);
         foreach (string a in args)
         {
             if (string.IsNullOrWhiteSpace(a) || a.StartsWith('-')) continue;
             if (!File.Exists(a)) continue;
-            if (seen.Add(Path.GetFullPath(a))) list.Add(a);
+            // 已在运行的实例可能从另一个目录启动，转发前先在本进程解析相对路径。
+            string full = Path.GetFullPath(a);
+            if (seen.Add(full)) list.Add(full);
         }
         return list;
     }

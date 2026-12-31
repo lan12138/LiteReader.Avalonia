@@ -44,3 +44,6 @@ selftest/sample-syntax.cs.txt  text eol=lf
 selftest/verify.log   text eol=lf
 selftest/chrome/*.txt text eol=lf
 *.log                 text eol=lf
+FnOS/package/cmd/*    text eol=lf
+FnOS/package/manifest text eol=lf
+FnOS/*.sh             text eol=lf

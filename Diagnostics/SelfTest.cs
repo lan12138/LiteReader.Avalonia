@@ -128,15 +128,22 @@ public static partial class SelfTest
         failures += MarkupSmoke();
         failures += RainbowSmoke();
         failures += BracketMatchSmoke();
+        failures += LanguageRegression();
         failures += FindSmoke();
+        failures += await SearchRegressionAsync();
         failures += DefinitionSmoke();
         failures += CompletionSmoke();
         failures += WordMarkerSmoke();
-        failures += FileTreeSmoke();
+        failures += FileTreeSmoke(vm);
         failures += OverviewSmoke();
         failures += WindowChromeSmoke();
         failures += IconSmoke(window);
         failures += ThemeKeySmoke();
+        failures += SaveSmoke();
+        failures += await EditingBoundarySmokeAsync();
+        failures += LayoutCacheSmoke(window);
+        failures += await CloseSmokeAsync(window, outDir);
+        failures += await DiffSmokeAsync(window, outDir);
         failures += await MarkdownSmokeAsync(window, vm, outDir);
         if (vm.SelectedTab?.MarkdownPreview == true)
         {
@@ -492,6 +499,79 @@ public static partial class SelfTest
         return failures;
     }
 
+    private static int LanguageRegression()
+    {
+        int failures = 0;
+        const string sql = "BeGiN -- END\nSeLeCt 'it''s END', 'C:\\', \"END\", /* END\n" +
+                           " BEGIN */ cASe WHEN 1=1 THEN '(' enD; -- BEGIN\nend";
+        var doc = new DocumentModel { Language = LanguageMode.Sql };
+        doc.SetText(sql, false);
+        int last = sql.LastIndexOf("end", StringComparison.Ordinal);
+        int inner = sql.IndexOf("cASe", StringComparison.Ordinal);
+        failures += Check("SQL 正向配对忽略注释和字符串内的 END",
+            BracketMatcher.TryFind(doc, 2, out var outer) && outer.AStart == 0 && outer.BStart == last);
+        failures += Check("SQL 反向配对忽略注释内的 BEGIN",
+            BracketMatcher.TryFind(doc, last, out var reverse) && reverse == outer);
+        failures += Check("SQL 混合大小写 CASE/END 嵌套配对", BracketMatcher.TryFind(doc, inner, out var nested)
+            && nested.BStart == sql.IndexOf("enD", StringComparison.Ordinal));
+        failures += Check("SQL 光标落在注释或字符串中的关键字时无配对",
+            !BracketMatcher.TryFind(doc, sql.IndexOf("END", StringComparison.Ordinal), out _) &&
+            !BracketMatcher.TryFind(doc, sql.IndexOf("s END", StringComparison.Ordinal) + 2, out _));
+        var tokens = new List<Token>();
+        SyntaxHighlighter.ScanLine(doc.GetLine(1), doc.GetLineStartState(1), tokens, doc.Language);
+        failures += Check("SQL 混合大小写关键字着色，注释中的关键词不改变层级",
+            tokens[0].Kind == TokenKind.Keyword && doc.GetLineStartState(3).Depth == 1);
+        doc.SetText("( ')' /* ) */ -- )\n )", false);
+        failures += Check("SQL 圆括号避开字符串和注释中的括号",
+            BracketMatcher.TryFind(doc, 0, out var pair) && pair.BStart == doc.CharCount - 1);
+        doc.SetText("begin /* outer /* inner\n\n*/ END */\nend", false);
+        failures += Check("SQL 跨行嵌套块注释内的 END 不抢走配对",
+            BracketMatcher.TryFind(doc, 0, out pair) && pair.BStart == doc.CharCount - 3 &&
+            BracketMatcher.TryFind(doc, pair.BStart, out reverse) && reverse == pair);
+
+        const string python = "value = 10 // 2 + len('#') # don't change";
+        tokens.Clear();
+        var state = SyntaxHighlighter.ScanLine(python, LineState.None, tokens, LanguageMode.Python);
+        failures += Check("Python 整除后仍能识别数字和字符串内的井号",
+            tokens.Exists(t => t.Kind == TokenKind.Number && python[t.Start] == '2') &&
+            tokens.Exists(t => t.Kind == TokenKind.String && python.Substring(t.Start, t.Length) == "'#'"));
+        failures += Check("Python 行尾注释中的引号不污染下一行", tokens[^1].Kind == TokenKind.Comment &&
+            tokens[^1].Start == python.LastIndexOf('#') && state == LineState.None);
+        tokens.Clear();
+        SyntaxHighlighter.ScanLine("  # indented", LineState.None, tokens, LanguageMode.Python);
+        failures += Check("Python 缩进后的整行注释", tokens[^1].Kind == TokenKind.Comment);
+
+        var editor = new EditorSurface { Document = doc };
+        bool saved = EditorSettings.AutoComplete;
+        EditorSettings.AutoComplete = true;
+        try
+        {
+            doc.Language = LanguageMode.CLike;
+            foreach (string quote in new[] { "\"", "'" })
+            {
+                doc.SetText("", false);
+                editor.SelectRange(0, 0);
+                editor.HandleText(quote);
+                editor.HandleText("a");
+                editor.HandleText(quote);
+                failures += Check($"输入闭引号 {quote} 跳过已补出的符号",
+                    doc.Text == quote + "a" + quote && editor.CaretOffset == 3);
+            }
+            doc.SetText("", false);
+            editor.SelectRange(0, 0);
+            foreach (char c in "\"a\\\"b\"") editor.HandleText(c.ToString());
+            failures += Check("字符串内允许转义引号", doc.Text == "\"a\\\"b\"");
+            doc.SetText("e\u0301x", false);
+            // 查找 e 只选中了组合字符的第一部分，包围选区时不能丢掉重音。
+            editor.AnchorOffset = 0;
+            editor.CaretOffset = 1;
+            editor.HandleText("(");
+            failures += Check("包围查找结果保留完整组合字符", doc.Text == "(e\u0301)x");
+        }
+        finally { EditorSettings.AutoComplete = saved; }
+        return failures;
+    }
+
     // ---------------- 查找冒烟 ----------------
 
     private static int FindSmoke()
@@ -745,15 +825,14 @@ public static partial class SelfTest
     ///
     /// 全部走**临时目录真实落盘**，不依赖仓库里有没有样本 —— 否则「少传样本就静默少跑」。
     /// </summary>
-    private static int FileTreeSmoke()
+    private static int FileTreeSmoke(MainWindowViewModel vm)
     {
         Console.WriteLine("[selftest] --- 文件树冒烟（一次性建树 / 类型识别） ---");
         int failures = 0;
 
-        string root = Path.Combine(Path.GetTempPath(), "LiteReader-selftest-tree");
+        string root = Path.Combine(Path.GetTempPath(), $"LiteReader-selftest-tree-{Guid.NewGuid():N}");
         try
         {
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
             // 3 层：root / a / b / c，外加若干不同类型文件
             string a = Path.Combine(root, "a");
             string b = Path.Combine(a, "b");
@@ -812,10 +891,35 @@ public static partial class SelfTest
                 FileNodeViewModel.IconOf(FileNodeKind.Unknown, false).Length > 0);
 
             // ④ 根节点名：普通目录取末段；盘符/根路径不能变成空串
-            failures += Check("根节点名取自路径末段", rootNode.Name == "a" || rootNode.Name.EndsWith("selftest-tree"));
-            var driveRoot = new FileNodeViewModel(Path.GetPathRoot(root) ?? "/", isDirectory: true);
-            failures += Check("盘符根节点名不为空（Path.GetFileName 对 \"C:\\\" 返回空串）",
-                driveRoot.Name.Length > 0);
+            failures += Check("根节点名取自路径末段", rootNode.Name == Path.GetFileName(root));
+            // 只校验名称，构造整棵树会意外遍历宿主机的根目录和挂载点。
+            string driveRoot = Path.GetPathRoot(root) ?? "/";
+            failures += Check("文件系统根节点保留原路径", FileNodeViewModel.DisplayNameOf(driveRoot) == driveRoot);
+
+            string lower = Path.Combine(root, "x.cs");
+            string relative = Path.GetRelativePath(Environment.CurrentDirectory, lower);
+            failures += Check("转发给已有窗口的相对路径先转为绝对路径并去重",
+                StartupFiles.ExistingFiles([relative, lower]).SequenceEqual([lower]));
+            string upper = Path.Combine(root, "X.cs");
+            if (OperatingSystem.IsLinux() && !File.Exists(upper))
+            {
+                File.WriteAllText(upper, "class Upper { }");
+                failures += Check("Linux 启动参数保留两个仅大小写不同的文件",
+                    StartupFiles.ExistingFiles([lower, upper, lower]).SequenceEqual([lower, upper]));
+                var original = vm.SelectedTab;
+                int count = vm.Tabs.Count;
+                vm.OpenFile(lower);
+                vm.OpenFile(upper);
+                vm.OpenFile(lower);
+                failures += Check("Linux 同名大小写文件分别打开，重复打开只切换标签",
+                    vm.Tabs.Count == count + 2 && vm.SelectedTab == vm.Tabs[count] &&
+                    vm.Tabs[count].Document.Text == "class X { }" &&
+                    vm.Tabs[count + 1].Document.Text == "class Upper { }");
+                foreach (var tab in vm.Tabs.Skip(count).ToArray()) LeaveTempTab(vm, tab, original);
+            }
+            else if (OperatingSystem.IsWindows() && File.Exists(upper))
+                failures += Check("Windows 启动参数忽略路径大小写",
+                    StartupFiles.ExistingFiles([lower, upper]).SequenceEqual([lower]));
 
             // ⑤ 深度上限真的截断（构造一段超深目录，断言不会一路建到底）
             string deep = root;
@@ -1004,11 +1108,13 @@ public static partial class SelfTest
             using var ms = new MemoryStream();
             icon.Save(ms);
             ms.Position = 0;
-            var bmp = new Bitmap(ms);
+            using var bmp = new Bitmap(ms);
             w = bmp.PixelSize.Width;
             h = bmp.PixelSize.Height;
         }
-        failures += Check($"图标是 256×256（实际 {w}×{h}）", w == 256 && h == 256);
+        // Avalonia 的 X11 实现会将窗口图标缩放到 128。嵌入的源图仍须是 256×256。
+        failures += Check($"窗口图标尺寸符合平台（实际 {w}×{h}）",
+            w == h && (w == 256 || (OperatingSystem.IsLinux() && w == 128)));
 
         // 资源本身也要能直接读 —— Linux 装图标走的就是这条路（FileAssociation.InstallLinuxIconAsync），
         // 它依赖的是「资源编进了程序集」，而不是「exe 旁边有个文件」。
@@ -1016,9 +1122,10 @@ public static partial class SelfTest
         string note;
         try
         {
-            using Stream? s = Avalonia.Platform.AssetLoader.Open(new Uri(FileAssociation.IconAssetUri));
-            assetOk = s is not null && s.Length > 0;
-            note = s is null ? "取不到" : $"{s.Length} B";
+            using Stream s = Avalonia.Platform.AssetLoader.Open(new Uri(FileAssociation.IconAssetUri));
+            using var source = new Bitmap(s);
+            assetOk = source.PixelSize == new PixelSize(256, 256);
+            note = source.PixelSize.ToString();
         }
         catch (Exception ex)
         {
@@ -1242,7 +1349,7 @@ public static partial class SelfTest
         vm.OpenFile(samplePath);
         DocumentTabViewModel? tab = vm.SelectedTab;
         if (tab is null
-            || !string.Equals(tab.Document.FilePath, Path.GetFullPath(samplePath), StringComparison.OrdinalIgnoreCase))
+            || !StartupFiles.PathComparer.Equals(tab.Document.FilePath, Path.GetFullPath(samplePath)))
         {
             Console.WriteLine("[selftest] 能力闭环冒烟：跳过（临时样本未能打开）");
             return 0;
@@ -1364,7 +1471,7 @@ public static partial class SelfTest
         failures += Check("查找上一个 → 回到定义处（不是原地打转）", tab.AnchorOffset == defName);
 
         vm.FindMatchCase = true;
-        failures += Check("切换区分大小写后依然命中", vm.DoFind(forward: true));
+        failures += Check("切换区分大小写后依然命中", await vm.DoFindAsync(forward: true));
         vm.FindMatchCase = false;
 
         vm.CloseFindCommand.Execute(null);
@@ -1541,7 +1648,7 @@ public static partial class SelfTest
         // 项序也一并钉住：它是照 showEditorMenu 逐条对齐的，顺手改顺序就等于改了肌肉记忆。
         editor.FirstVisibleLine = 0;
         failures += Check("菜单项与 showEditorMenu 同序：复制/剪切/粘贴/全选/在命令提示符中打开/跳转到定义",
-            editor.ContextMenuHeaders().SequenceEqual(
+            editor.ContextMenuHeaders().Where(h => h != "对比差异").SequenceEqual(
                 ["复制", "剪切", "粘贴", "全选", "在命令提示符中打开", "跳转到定义"],
                 StringComparer.Ordinal));
 

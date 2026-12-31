@@ -107,10 +107,8 @@ public partial class App : Application
             });
         });
 
-        // 退出路径有两条（Exit / ShutdownRequested），两条都要收 —— 漏了那条就会留一个
-        // 仍占着管道名字的后台线程，下次启动的转发会打到一个已经没人处理的端点。
+        // 请求退出仍可在保存对话框里取消，真正退出时才释放管道。
         desktop.Exit += (_, _) => DisposeIpc();
-        desktop.ShutdownRequested += (_, _) => DisposeIpc();
     }
 
     private void DisposeIpc()

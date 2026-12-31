@@ -87,13 +87,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public bool HasDocument => SelectedTab is not null;
 
-    partial void OnSelectedTabChanged(DocumentTabViewModel? value)
+    partial void OnSelectedTabChanged(DocumentTabViewModel? oldValue, DocumentTabViewModel? newValue)
     {
+        if (oldValue is not null) oldValue.Document.Changed -= OnSearchDocumentChanged;
+        if (newValue is not null) newValue.Document.Changed += OnSearchDocumentChanged;
+        ResetFind();
         OnPropertyChanged(nameof(HasDocument));
-        StatusText = value is null ? "就绪" : $"{value.Document.FileName}（{value.Summary.Trim()}）";
-        FindStatus = string.Empty;
+        StatusText = newValue is null ? "就绪" : $"{newValue.Document.FileName}（{newValue.Summary.Trim()}）";
     }
-
     // ---------------- 查找 ----------------
 
     /// <summary>查找条是否显示。</summary>
@@ -111,14 +112,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>查找结果提示（「第 3 / 共 12 项」「未找到」…）。</summary>
     [ObservableProperty]
     private string _findStatus = string.Empty;
-
-    partial void OnFindMatchCaseChanged(bool value)
-    {
-        AppConfigStore.Persist(c => c.FindMatchCase = value);
-        DoFind(forward: true);          // 切换大小写敏感后立刻重找，否则提示数与实际不符
-    }
-
-    partial void OnFindQueryChanged(string value) => DoFind(forward: true);
 
     // ---------------- 代码补全开关 ----------------
 
@@ -171,96 +164,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         RootNodes.Add(new FileNodeViewModel(dir, true) { IsExpanded = true });
         OnPropertyChanged(nameof(HasFolder));
         StatusText = "已载入文件夹：" + dir;
-    }
-
-    [RelayCommand]
-    private void Save()
-    {
-        if (SelectedTab is null) return;
-        try
-        {
-            SelectedTab.Document.Save();
-            SelectedTab.Refresh();
-            StatusText = "已保存：" + SelectedTab.Document.FilePath;
-        }
-        catch (Exception ex)
-        {
-            StatusText = $"保存失败：{ex.Message}";
-        }
-    }
-
-    public Func<IReadOnlyList<DocumentTabViewModel>, Task<bool>>? ConfirmMarkdownClose { get; set; }
-
-    internal Task<bool> CanCloseAsync(IEnumerable<DocumentTabViewModel> tabs)
-    {
-        var dirty = tabs.Where(t => t.IsMarkdownDocument && t.Document.IsDirty).ToArray();
-        return dirty.Length > 0 && ConfirmMarkdownClose != null
-            ? ConfirmMarkdownClose(dirty) : Task.FromResult(true);
-    }
-
-    [RelayCommand]
-    private async Task CloseTabAsync(DocumentTabViewModel? tab)
-    {
-        tab ??= SelectedTab;
-        if (tab is null || !await CanCloseAsync([tab])) return;
-        int idx = Tabs.IndexOf(tab);
-        if (idx < 0) return;
-        Tabs.Remove(tab);
-        SelectedTab = Tabs.Count > 0 ? Tabs[Math.Clamp(idx, 0, Tabs.Count - 1)] : null;
-        StatusText = "已关闭标签";
-    }
-
-    // ---- 标签栏右键菜单：定向关闭 ----
-    //
-    // 三个命令都以「右键点中的标签」为基准（参数可能为 null —— 菜单挂在标签项上，
-    // 正常不会，但命令也可能被快捷键/自检直接调用，所以都退回 SelectedTab）。
-    // 关闭后统一把选中项落到「最后一个活着的标签」，这与 VS Code 的行为一致：
-    // 批量关标签时人的注意力本就在剩下的那一撮上，不必猜某个被删掉的下标。
-
-    /// <summary>关闭该标签右侧的全部标签（不含自己）。</summary>
-    [RelayCommand]
-    private async Task CloseTabsToRightAsync(DocumentTabViewModel? tab)
-    {
-        tab ??= SelectedTab;
-        if (tab is null) return;
-        int idx = Tabs.IndexOf(tab);
-        if (idx < 0) return;
-        var targets = Tabs.Skip(idx + 1).ToArray();
-        if (!await CanCloseAsync(targets)) return;
-        int removed = 0;
-        foreach (var target in targets) if (Tabs.Remove(target)) removed++;
-        if (removed == 0) { StatusText = "右侧没有可关闭的标签"; return; }
-        SelectedTab = tab;
-        StatusText = $"已关闭右侧 {removed} 个标签";
-    }
-
-    /// <summary>关闭该标签左侧的全部标签（不含自己）。</summary>
-    [RelayCommand]
-    private async Task CloseTabsToLeftAsync(DocumentTabViewModel? tab)
-    {
-        tab ??= SelectedTab;
-        if (tab is null) return;
-        int idx = Tabs.IndexOf(tab);
-        if (idx < 0) return;
-        if (idx == 0) { StatusText = "左侧没有可关闭的标签"; return; }
-        var targets = Tabs.Take(idx).ToArray();
-        if (!await CanCloseAsync(targets)) return;
-        foreach (var target in targets) Tabs.Remove(target);
-        SelectedTab = tab;
-        StatusText = $"已关闭左侧 {idx} 个标签";
-    }
-
-    /// <summary>关闭全部标签。</summary>
-    [RelayCommand]
-    private async Task CloseAllTabsAsync()
-    {
-        if (Tabs.Count == 0) { StatusText = "没有打开的标签"; return; }
-        var targets = Tabs.ToArray();
-        if (!await CanCloseAsync(targets)) return;
-        int n = targets.Length;
-        foreach (var target in targets) Tabs.Remove(target);
-        SelectedTab = Tabs.LastOrDefault();
-        StatusText = $"已关闭全部 {n} 个标签";
     }
 
     [RelayCommand]
@@ -320,64 +223,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    // ---- 查找命令 ----
-
-    /// <summary>Ctrl+F：显示查找条并把焦点交给它（聚焦由 View 完成，VM 不碰控件）。</summary>
-    [RelayCommand]
-    private void ToggleFind() => FindVisible = !FindVisible;
-
-    [RelayCommand]
-    private void CloseFind()
-    {
-        FindVisible = false;
-        FindStatus = string.Empty;
-    }
-
-    [RelayCommand]
-    private void FindNext() => DoFind(forward: true);
-
-    [RelayCommand]
-    private void FindPrev() => DoFind(forward: false);
-
-    /// <summary>
-    /// 执行一次查找。命中后把当前标签的光标/选区设到命中处 ——
-    /// 编辑区是双向绑定到这两个属性的，所以会自动滚动过去并高亮。
-    /// </summary>
-    /// <returns>是否命中。</returns>
-    public bool DoFind(bool forward)
-    {
-        DocumentTabViewModel? tab = SelectedTab;
-        if (tab is null)
-        {
-            FindStatus = FindQuery.Length == 0 ? string.Empty : "没有打开的文档";
-            return false;
-        }
-        if (FindQuery.Length == 0)
-        {
-            FindStatus = string.Empty;
-            return false;
-        }
-
-        string text = tab.Document.Text;
-        int hit = forward
-            ? TextSearch.FindForward(text, FindQuery, tab.CaretOffset, FindMatchCase)
-            : TextSearch.FindBackward(text, FindQuery, tab.CaretOffset, FindMatchCase);
-
-        if (hit < 0)
-        {
-            FindStatus = "未找到";
-            return false;
-        }
-
-        tab.AnchorOffset = hit;
-        tab.CaretOffset = hit + FindQuery.Length;
-
-        int total = TextSearch.CountAll(text, FindQuery, FindMatchCase);
-        int ordinal = TextSearch.OrdinalOf(text, FindQuery, hit, FindMatchCase);
-        FindStatus = total > 1 ? $"第 {ordinal} / 共 {total} 项" : "已找到";
-        return true;
-    }
-
     /// <summary>文件树上双击/回车打开。同一路径已打开时只切换过去，不重复开标签。</summary>
     public void OpenFile(string path)
     {
@@ -386,7 +231,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             string full = Path.GetFullPath(path);
 
             DocumentTabViewModel? existing = Tabs.FirstOrDefault(
-                t => string.Equals(t.Document.FilePath, full, StringComparison.OrdinalIgnoreCase));
+                t => StartupFiles.PathComparer.Equals(t.Document.FilePath, full));
             if (existing is not null)
             {
                 SelectedTab = existing;

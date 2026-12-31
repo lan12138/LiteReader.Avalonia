@@ -1,7 +1,12 @@
 # LiteReader
 
-> 作者：lanjue12138　创建：2026-09-18　最近更新：2026-12-29
-> 本仓库根目录即工程目录（产物名为 `LiteReader`）
+> 作者：lanjue12138　创建：2026-09-18　最近更新：2026-12-31
+> 本文件与桌面工程 `LiteReader.Avalonia.csproj` 位于同一目录，产物名为 `LiteReader`。
+
+**Linux 和飞牛用户**可先看[安装、构建与验证指南](docs/LINUX-FNOS.md)。
+Linux 桌面版提供 `.deb` 和 `.tar.gz`，飞牛应用中心使用 `.fpk`。
+飞牛版复用文档内核，可编辑私有文档、浏览已授权的 NAS 目录，并可在文件管理中设为指定扩展名的默认应用。
+两种界面均支持右键对比已打开的文件。下文以桌面版为例。
 
 **LiteReader** 是一个 VS Code 风格的**轻量级本地代码阅读 / 编辑工具** —— 打开即看、随开随关，
 不卡顿、不占资源，代码着色美观，支持多套深色 / 亮色主题、代码补全与跳转定义。打开 Markdown 文件即可直接编辑排版后的内容。
@@ -54,19 +59,19 @@
 | **界面** | 5 套主题（含 AMOLED 纯黑），**系统标题栏与外边框跟随主题** |
 | **着色** | 20+ 种语言识别、彩虹括号、括号配对、跨行块注释与字符串续行 |
 | **编辑** | 多标签、操作式撤销栈、增量行索引、多编码识别与**原编码回写** |
-| **工具** | 查找、跳转定义、代码补全、双击分词高亮、自绘滑动导航条 |
+| **工具** | 双列对比差异、查找、跳转定义、代码补全、双击分词高亮、自绘滑动导航条 |
 | **桌面集成** | 单实例 + 文件转发、注册为「打开方式」、在文件目录打开终端 |
 | **Markdown** | 所见即所得编辑、标题大纲、任务列表、代码块与表格，`Ctrl+E` 查看源码 |
-| **发布** | Windows x64 Native AOT，分发 `LiteReader.exe` 和 3 个原生 DLL |
+| **发布** | Windows x64 Native AOT、Linux x64 自包含桌面版、飞牛 x86-64 应用 |
 | **开销** | 启动约 **0.7 s**（进程起 → 窗口可见），工作集约 **139 MB** |
 
 ### 1.3 运行环境与开销
 
 | 项 | 值 |
 |---|---|
-| **操作系统** | **Windows x64**（`win-x64`）。代码本身不依赖平台（平台差异全部收在 `Services/` 下），也可编译到 `linux-x64` / `osx-*`，但**当前只产出 Windows 发布物**，其他平台未经真机验证（见 [§9](#9-已知限制)） |
-| **运行时** | .NET 10。以 **Native AOT** 发布，编译产物是原生可执行文件 —— **目标机不需要安装 .NET** |
-| **发布物** | **4 个文件**放在同一目录：`LiteReader.exe`（21.6 MiB）+ `libSkiaSharp.dll` / `libHarfBuzzSharp.dll` / `av_libglesv2.dll` |
+| **操作系统** | Windows x64 和 Linux x64 桌面。飞牛版在 fnOS 1.2.1202 x86-64 上完成安装和读写验证 |
+| **运行时** | .NET 10。Windows 使用 Native AOT，Linux 两种入口均随包提供运行时 |
+| **Windows 发布物** | `LiteReader.exe`、`libSkiaSharp.dll`、`libHarfBuzzSharp.dll` 和 `av_libglesv2.dll` 需放在同一目录 |
 | **启动** | 约 **0.7 s**（口径：进程起 → 窗口可见） |
 | **常驻内存** | 工作集约 **139 MB**，其中约 110 MB 是 **Skia 绘图缓冲 + ANGLE GPU 资源池** |
 
@@ -85,7 +90,7 @@
 - **混合语言着色**：HTML/ASPX 里的 `<script>`（JS）、`<style>`（CSS）、ASPX 的 `<% %>` 服务端块分别着色
 - **跨行状态机**：块注释 `/* */`、三引号字符串、SQL 的 `BEGIN/END` 在跨行时着色状态正确延续
 - **彩虹括号**：`() [] {}` 按嵌套深度循环 **6 色**，**深度跨行**（与块注释共用状态推进）；
-  SQL 的 `BEGIN / END / CASE` 当「词括号」参与嵌套与配对
+  SQL 的 `BEGIN / END / CASE` 配对忽略大小写，并跳过字符串、行注释和嵌套块注释
 - **括号配对高亮**：光标处的括号高亮其同类型配对项（鼠标点击也算）
 - 增量着色 + 按行缓存，只重算可视区与受影响行
 
@@ -102,12 +107,11 @@
 ### 编辑
 
 - 光标 / 选区 / 插入删除，鼠标与键盘完整（含 Shift 扩展选区、Home/End、Ctrl+方向键按词移动）
-- **操作式撤销栈**：`record struct EditStep(Start, Del, Ins)` —— 撤销 = 删掉它插入的串、填回它删除的串。
-  连续输入 / 退格在 700 ms 窗口内自动合并成一步历史
-- **脏标记 = 撤销栈深度比较**（不是粘性 bool）—— 撤销回保存点自然变干净
+- 连续输入或退格在 700 ms 内合并为一步。保存结束合并，撤销回保存点会清除标题上的星号。撤销后再输入的新分支会标记为未保存。
+- 关闭标签、批量关闭或退出时，逐个确认未保存的文件。取消或保存失败会保留整批标签，已保存的文件仍在磁盘上。
+- 移动光标和删除按完整字符处理，包括 CRLF 和组合 emoji。剪切会在剪贴板写入成功并确认选区未变后删除原文。
 - **增量行索引**：只重切受影响区间 + 尾段整块平移，避免每次按键都全文重扫
-- **多编码识别与原编码回写**：UTF-8 / UTF-8 BOM / UTF-16 LE / UTF-16 BE / GBK(936)，
-  保存时按**原编码**写回，不破坏文件
+- 保留 UTF-8、带 BOM 的 UTF-8、带 BOM 的 UTF-16 LE/BE 和 GBK (936) 的原始编码。保存时先在同目录写完临时文件，再替换目标。GBK 无法表示新字符时，可选择转存为 UTF-8（无 BOM）或取消。
 - 多标签，重复打开同一文件会聚焦到已有标签（而不是开第二个）
 
 ### Markdown 所见即所得编辑
@@ -121,7 +125,7 @@
 - 在独立的起始围栏后按 `Enter` 补全代码块。代码区支持自动缩进、复制和语法高亮。在表格里用 `Tab` / `Shift+Tab` 切换单元格，`Enter` 在格内换行。`Ctrl+Enter` 离开代码块或表格。
 - 未打开文件夹时，左侧显示标题大纲。`Ctrl+单击` 可跳到文内标题、打开本地 Markdown 文件或在浏览器中打开 HTTP(S) 链接。
 - 支持单独成段的本地位图和内嵌 Base64 位图。远程图片不会自动下载，行内图片显示替代文字。HTML 块、公式和 Mermaid 图保留为文本或代码。
-- 编辑会保留原文件的编码、BOM 和换行习惯。如果原编码无法表示新增字符，保存会中止并提示。复杂嵌套、链接目标、YAML 元数据和跨结构选区可切到源码处理。
+- 编辑会保留原文件的编码、BOM 和换行习惯。遇到原编码无法表示的新字符，可取消保存或确认转存为 UTF-8。复杂嵌套、链接目标、YAML 元数据和跨结构选区可切到源码处理。
 
 如果打开 `.md` 后看不到模式切换按钮，请检查启动的 `LiteReader.exe` 路径。新版使用独立的单实例通道，避免旧窗口接收新版打开的文件。
 
@@ -131,7 +135,8 @@
 
 - `F3` / `Shift+F3` / `Enter` / `Shift+Enter` 循环查找下 / 上一个
 - `Aa` 开关切换是否区分大小写
-- 增量查找（边打字边定位），状态栏显示「第 n / 共 m 项」
+- 逐字输入时固定查找起点，使用“下一个”或“上一个”继续定位。导航和计数均使用从文首开始的非重叠匹配。
+- 长文档在后台查找并计数，切换文档、修改文本或更改查询时取消旧任务。相同查询再次导航会复用当前文档的索引。
 
 ### 跳转定义
 
@@ -162,6 +167,16 @@
 - 滑块高度 = 可视行数占比（**带最小高度**，否则 10 万行时滑块只有 0.3 px）
 - 支持按住拖动与点击定位，位置 ↔ 行号互为逆运算
 - 同时兼任「当前位置指示」（随光标所在行同步移动）
+
+### 对比差异
+
+1. 在同一窗口里打开两个或更多文件，例如同一份 SQL 脚本的两个版本。
+2. 右键代码正文或标签，选择 **对比差异**，再选另一个已打开的标签。列表排除当前文件，同名文件会附上目录。少于两个标签时不显示这项操作。
+3. 左边是右键所在的文件，右边是所选文件。红色表示左侧删减，绿色表示右侧新增，深色标出行内变化。使用 **交换左右** 调换方向，按 **F7** 或 **Shift+F7** 前后跳转，**Esc** 退出。
+
+对比使用两个标签的当前文本快照，可以查看尚未保存的修改。对比视图只读，退出后可继续编辑，不触发保存、合并或文件上传。比较时忽略 CRLF 与 LF 的差异。
+
+![桌面版双列对比和行内高亮](docs/screenshots/diff.png)
 
 ### 右键菜单
 
@@ -217,6 +232,7 @@
 | `Ctrl + B` / `Ctrl + I` / `Ctrl + K` | 在 Markdown 中加粗 / 斜体 / 插入链接 |
 | `Ctrl + F` | 打开查找条（再按一次收起） |
 | `F3` / `Shift + F3` | 查找下一个 / 上一个（**循环**） |
+| `F7` / `Shift + F7` / `Esc` | 对比窗口中跳到下一处 / 上一处差异 / 退出对比 |
 | `Enter` / `Shift + Enter`（查找框内） | 同上 |
 | `Esc` | 关闭查找条 / 取消补全候选 |
 | `F12` / `Ctrl + 单击` | 跳转到定义 |
@@ -255,7 +271,7 @@
 |---|---|---|
 | **Markdown** | `.md` `.markdown` `.mdown` `.mkdn` `.mkd` `.mdwn` `.mdtxt` `.mdtext` `.qmd` `.mdx` | 按 Markdown 语法解析，文档中的脚本和组件不会执行 |
 | **SQL** | `.sql` `.ddl` `.dml` `.pks` `.pkb` | `BEGIN` / `END` / `CASE` 当块括号（参与嵌套深度与配对高亮） |
-| **Python** | `.py` `.pyw` `.pyi` | 三引号块字符串着色；独立的补全词表 |
+| **Python** | `.py` `.pyw` `.pyi` | 识别 `//` 整除运算和 `#` 行尾注释，使用独立的补全词表 |
 | **标记语言** | `.html` `.htm` `.xhtml` `.xml` `.xaml` `.axaml` `.aspx` `.ascx` `.cshtml` `.vbhtml` `.svg` `.xsd` `.xsl` `.config` `.csproj` `.props` `.targets` `.resx` `.plist` | 标签着色；`<script>`(JS) / `<style>`(CSS) / `<% %>` 分别着色 |
 | **C 族** | `.cs` `.c` `.h` `.cpp` `.cc` `.cxx` `.hpp` `.hh` `.hxx` `.java` `.kt` `.kts` `.js` `.mjs` `.cjs` `.jsx` `.ts` `.tsx` `.go` `.rs` `.css` `.scss` `.less` `.php` `.swift` `.m` `.mm` `.json` `.jsonc` | 通用关键字 + 括号自动配对 |
 | **纯文本** | 其它 | 不做块括号；补全只给文档内函数名 |
@@ -297,26 +313,28 @@
 | 渲染策略 | 外壳用框架控件，编辑区自绘 | 自绘控件 = `Control.Render(DrawingContext)` |
 | 配置格式 | `System.Text.Json` **源生成器** | 裁剪下零告警（不能用反射版） |
 | 字体 | `Avalonia.Fonts.Inter` + 系统等宽字体回退链 | `Consolas, Menlo, DejaVu Sans Mono, …, Microsoft YaHei, PingFang SC, Noto Sans CJK SC` |
-| 发布形态 | **Windows x64 Native AOT** | `LiteReader.exe` + 3 个原生 dll，由 `publish-aot.ps1` 产出到 `dist-win-x64\` |
-| 裁剪 | `PublishTrimmed=true` + `TrimMode=partial` | 两者必须一起写；只写 `TrimMode` 不会打开裁剪（见 csproj 注释） |
+| Windows 发布 | **x64 Native AOT** | 使用 `PublishTrimmed=true`、`TrimMode=partial`，命令见 [§8](#8-构建与运行) |
+| Linux 发布 | **x64 自包含** | 关闭 AOT 和裁剪。仅飞牛包设置 `EnableFnOS=true` 并包含 ASP.NET Core、CodeMirror 6 |
 
 **目标 RID**
 
 | 平台 | RID | 图形后端 | 是否出发布物 |
 |---|---|---|---|
-| **Windows** | **`win-x64`** | Win32 + ANGLE | ✅ **当前唯一发布目标** |
+| **Windows** | **`win-x64`** | Win32 + ANGLE / 软件渲染 | ✅ Native AOT |
 | Windows | `win-arm64` | Win32 + ANGLE | 代码可编译，需在 arm64 机器上出产物 |
-| Linux | `linux-x64` / `linux-arm64` | X11 / Wayland | 代码可编译，当前不出产物（未真机验证） |
+| Linux 桌面 | `linux-x64` | X11 / XWayland | ✅ `.deb`、`.tar.gz`，已在 Ubuntu 24.04 WSLg 自检 |
+| 飞牛 fnOS | `linux-x64` | 浏览器 + 统一网关 | ✅ `.fpk`，已在 Intel N100 设备验证 |
+| Linux ARM64 | `linux-arm64` | 未验证 | 暂无安装包 |
 | macOS | `osx-x64` / `osx-arm64` | Avalonia.Native（Cocoa） | 代码可编译，当前不出产物（未真机验证） |
 
-Avalonia 的 `UsePlatformDetect()` 自动选后端，**业务代码里不需要任何平台判断**。
+桌面入口使用 Avalonia 的 `UsePlatformDetect()` 选择图形后端。飞牛入口用 `--fnos` 启动后台服务。
 
 ---
 
 ## 7. 工程结构
 
 ```
-LiteReader.Avalonia/            ← 本仓库根目录
+./                                工程目录
 ├── LiteReader.Avalonia.csproj    net10.0 / WinExe / PublishTrimmed+TrimMode=partial / ApplicationIcon
 ├── MdCore/                       从 MD 迁移的解析、文本映射、编辑规则和编码检测
 ├── Program.cs                    入口 · AppBuilder · 无窗口诊断提前返回 · 单实例门禁
@@ -325,6 +343,7 @@ LiteReader.Avalonia/            ← 本仓库根目录
 ├── Models/                       ── 纯逻辑，可单测 ──
 │   ├── DocumentModel.cs          文本 + 增量行索引 + 操作式撤销栈 + 跨行着色状态 + 函数名索引
 │   ├── MarkdownBuffer.cs         Markdown 片段、光标映射、最小范围回写
+│   ├── LineDiff.cs               双列对比的行对齐和差异分组
 │   ├── SyntaxHighlighter.cs      逐行分词着色 + 彩虹括号 + SQL 词括号
 │   ├── LanguageMode.cs           按扩展名判语言
 │   ├── BracketMatcher.cs         括号配对（含 SQL 的 BEGIN/END/CASE）
@@ -333,7 +352,9 @@ LiteReader.Avalonia/            ← 本仓库根目录
 │   ├── CompletionEngine.cs       补全候选（文档内函数名 + 关键字表）
 │   ├── WordMarker.cs             双击分词高亮（整词边界 + 按行分桶）
 │   └── OverviewBar.cs            导航条几何（滑块 ↔ 首行的互逆换算）
-├── Services/                     ── 平台差异全部收在这里 ──
+├── FnOS/                         飞牛后台、网页、应用清单、构建与集成测试
+├── Packaging/                    Linux 桌面版打包
+├── Services/                     桌面服务与平台适配
 │   ├── ThemeService.cs           5 套主题切换 + 配色查询 + 取色（供 DWM 用）
 │   ├── AppConfig.cs              配置持久化（XDG 目录 + JSON 源生成器）
 │   ├── EditorSettings.cs         全局字号 / 制表宽 / 补全开关（静态单例 + 事件广播）
@@ -345,6 +366,8 @@ LiteReader.Avalonia/            ← 本仓库根目录
 ├── ViewModels/                   标签 / 文件树 / 主窗口（标签·主题·查找·工具·状态栏）
 ├── Views/
 │   ├── MainWindow.axaml(.cs)     外壳：菜单 + 文件树 + 标签栏 + 查找条 + 状态栏
+│   ├── SaveDialog.axaml(.cs)     关闭文档和转存 UTF-8 确认
+│   ├── DiffWindow.axaml(.cs)     双列对比、差异导航和左右交换
 │   ├── MarkdownSurface*.cs       所见即所得编辑、文本布局、位图、输入法和选区
 │   └── EditorSurface.cs          自绘可编辑编辑器：行号槽 · 分段着色 · 配对高亮 ·
 │                                 分词标记底色 · 右侧导航条 · 自绘补全面板 · 右键菜单 ·
@@ -361,7 +384,7 @@ LiteReader.Avalonia/            ← 本仓库根目录
 - **主题与字号走静态单例 + 事件广播**（`ThemeService.Changed` / `EditorSettings.Changed`）：
   自绘控件挂载时订阅、卸载时退订。好处是 XAML 里不用写长绑定，模板层保持干净。
 - **文件对话框能力由 View 注入给 ViewModel**：VM 因此不依赖 `TopLevel` / `StorageProvider`，可单测。
-- **平台判断只出现在 `Services/` 的三个文件里**，ViewModel 与 XAML 里一句都没有。
+- 平台差异主要由启动入口、诊断和桌面服务处理，路径比较由 `StartupFiles` 统一。
 - **主题字典用静态分区类**（而不是运行时动态加载 XAML）：换主题只需换一个字典实例，
   新增主题不用改 XAML，同时消除裁剪告警。
 
@@ -369,56 +392,37 @@ LiteReader.Avalonia/            ← 本仓库根目录
 
 ## 8. 构建与运行
 
-**环境要求**：.NET SDK 10（本工程在 10.0.401 上验证）+
-**带 C++ 工具链的 Visual Studio**（Native AOT 需要 `link.exe` 与 Windows SDK 的库目录）。
-
-以下命令都在**仓库根目录**执行：
+目标框架为 .NET 10。请在包含 `LiteReader.Avalonia.csproj` 的目录执行命令。
 
 ```powershell
-# 开发构建
 dotnet build LiteReader.Avalonia.csproj -c Release
+dotnet run -c Release --no-build -- README.md
 
-# 直接运行（可带文件路径）
-dotnet run -- README.md
-
-# 无窗口检查与控件自检
+# Markdown 内核检查和桌面自检
 dotnet run -c Release --no-build -- --md-check README.md
 dotnet run -c Release --no-build -- --selftest README.md --software-render --selftest-out obj/md-ui
-
-# 在已配置 MSVC 与 Windows SDK 的 x64 开发者 PowerShell 中发布
-dotnet publish LiteReader.Avalonia.csproj -c Release -r win-x64 -o dist-win-x64 `
-    -p:PublishAot=true -p:IlcUseEnvironmentalTools=true -p:DebugType=none `
-    -p:CopyOutputSymbolsToPublishDirectory=false
-#   -> dist-win-x64/
-#        LiteReader.exe  libSkiaSharp.dll  libHarfBuzzSharp.dll  av_libglesv2.dll
 ```
 
-> 以下说明仅适用于维护者本机的 `publish-aot.ps1`。这份脚本依赖本机环境，未随仓库分发。
->
-> 1. **工具链发现走不通**：ILC 默认调用自带的 `findvcvarsall.bat`，
->    它内部会 `call vcvarsall.bat` → `reg.exe`，而**本机安全策略禁止启动 `reg.exe`**。
->    脚本改为自己推导 MSVC / Windows SDK 路径 + `-p:IlcUseEnvironmentalTools=true`。
->    缺了 Windows SDK 的 `um\x64` 时症状是链接期 `LNK1181: cannot open input file "advapi32.lib"`。
-> 2. **AOT 的中间产物默认落在 `bin\...\win-x64\native\`**，里面那个 exe 旁边没有那 3 个原生 dll，
->    **双击必崩**（`DllNotFoundException: Unable to load DLL 'libSkiaSharp'`）。
->    **永远不要运行或分发 `native\` 目录里的东西**；脚本用 `-p:NativeOutputPath=` 把中间产物改到
->    `obj\aot-native\`，从根上不生成这个目录。
+**Windows x64 Native AOT 发布**需要 Visual Studio 的 C++ 工具链和 Windows SDK。
+在已配置 x64 MSVC 与 SDK 的开发者 PowerShell 中运行下方命令。项目使用 `PATH`、`LIB` 和
+`INCLUDE` 中的工具与库，无需仓库忽略的本机脚本 `publish-aot.ps1`。
 
-脚本还能顺带做两件容易忘的事：
+```powershell
+dotnet publish .\LiteReader.Avalonia.csproj -c Release -r win-x64 `
+  -p:PublishAot=true -p:IlcUseEnvironmentalTools=true `
+  --artifacts-path .\obj\aot-build -o .\dist-win-x64
+```
 
-- 发布结束时删掉历史遗留的 `bin\...\native\`（如果存在）；
-- **重建托管 apphost** —— `PublishAot=true` 会关掉 `UseAppHost`，把
-  `bin\...\win-x64\LiteReader.exe`（`dotnet run` / 调试用的那个）删掉；
-  脚本会在发布后 `dotnet build` 一次把它恢复，避免「发布一次，调试的 exe 就消失了」。
+分发时请将 `dist-win-x64` 中的 `LiteReader.exe`、`libSkiaSharp.dll`、`libHarfBuzzSharp.dll`
+和 `av_libglesv2.dll` 放在同一目录。中间产物目录中的 exe 缺少这些依赖。
 
-可选参数：
+**Linux x64 和飞牛**可以从 Windows 交叉编译，最后在 WSL 中打包。
+先按[构建说明](docs/LINUX-FNOS.md)准备工具，再在 PowerShell 7 中执行相应脚本。
 
-| 参数 | 作用 |
-|---|---|
-| `-OutDir <dir>` | 指定产物目录（默认 `dist-<rid>`） |
-| `-Speed` | 加 `-p:OptimizationPreference=Speed`（开 VxSort）。**实测代价 +1.9 MiB，收益尚未测量**，故默认关闭 |
-| `-KeepNativeIntermediates` | 保留 `obj\aot-native\`（默认保留；此开关对旧路径 `bin\native\` 有效） |
-| `-SkipRestoreManagedAppHost` | 不重建托管 apphost |
+```powershell
+./Packaging/build.ps1
+./FnOS/build.ps1
+```
 
 ### 8.1 命令行用法
 
@@ -435,9 +439,11 @@ LiteReader.exe path/to/file.cs     # 直接打开文件
 
 | 参数 | 作用 | 需要窗口 |
 |---|---|---|
+| `--diag` | 检查启动环境、渲染策略及原生库，Linux 还会显示 X11 DISPLAY | 否 |
 | `--fuzz <n>` | 差分模糊对拍：把编辑操作逐步与行索引 / 着色状态对拍 | 否 |
 | `--bench-edit` | 编辑内核性能基准 | 否 |
-| `--md-check [文件]` | 测试 Markdown 解析、编辑和编码回写，可附加只读样本。报告位于运行目录的 `mdcore-check.txt` | 否 |
+| `--bench-search` | 10 万和 40 万行模拟日志，分别测首次查找和重复导航的耗时（含计数，不含窗口绘制） | 否 |
+| `--md-check [文件]` | 测试 Markdown 解析、编辑和编码回写，可附加只读样本。报告写入程序所在目录的 `mdcore-check.txt` | 否 |
 | `--selftest` | 视觉回归 + 逻辑断言 + 真实控件上的闭环 | **是** |
 
 诊断参数会**绕开单实例门禁**（否则「程序已开着时再跑诊断」会被转发出去、然后自己退出），
@@ -448,6 +454,8 @@ LiteReader.exe path/to/file.cs     # 直接打开文件
 ## 9. 已知限制
 
 ### 9.1 平台能力现状
+
+下表列出桌面代码中的实现范围。Linux 和飞牛的验证方法见[平台指南](docs/LINUX-FNOS.md)，macOS 尚未实测。
 
 | 能力 | Windows | Linux | macOS |
 |---|---|---|---|
@@ -468,7 +476,7 @@ LiteReader.exe path/to/file.cs     # 直接打开文件
 |---|---|
 | **拖放打开文件** | 尚未实现（Avalonia `DragDrop` 可跨平台承接） |
 | **大文件** | 当前整串读入内存，>100 MB 的文件会被完整载入 |
-| **Linux / macOS 真机验证** | 代码路径是跨平台的（平台差异收在 `Services/`），但**这两个平台从未在真机上跑过** —— 桌面集成三件套尤其需要真机：`xdg-mime`、`.desktop` 的 `%F` 展开、macOS 的 plist 步骤，目前都只是「结构断言通过」 |
+| **桌面集成** | Linux 已在 WSLg 运行图形自检，仍需在完整发行版桌面上检查系统文件关联、菜单启动和终端集成。macOS 尚未实测 |
 | **导航条交互** | 只做「按住拖 + 点击定位」，**没有系统滚动条**的键盘 / 点轨道翻页 / 右键菜单跳转等系统级交互（滚轮与 `Ctrl+Home/End` 本来就有） |
 | **双击分词高亮** | 几万处命中会照单全收（每处 8 字节），尚无「超过阈值就不点亮」的闸门 |
 | **大文件编辑延迟** | 10 万行下单次按键约 8 ms，成本几乎全在 `string.Concat` 重建整串文本上；根治需换 piece table |
@@ -490,15 +498,17 @@ LiteReader.exe path/to/file.cs     # 直接打开文件
 | 7 | **双击分词高亮 / 右侧滑动导航条 / 右键菜单** |
 | 8 | **窗口外框跟随主题 + 图标资源** |
 | 9 | 跨行块注释与跨行字符串续行的文档级状态机 |
-| 10 | 开发自检体系（`--fuzz` / `--bench-edit` / `--selftest` / `--md-check`） |
-| 11 | Markdown 所见即所得编辑、源码切换、大纲导航与原编码保存 |
+| 10 | 开发自检体系（`--fuzz` / `--bench-edit` / `--bench-search` / `--selftest` / `--md-check`） |
+| 11 | Linux x64 桌面打包、飞牛授权目录和默认打开方式 |
+| 12 | 桌面版 Markdown 所见即所得编辑、源码切换、大纲导航与原编码保存 |
+| 13 | 桌面版和飞牛网页端双列对比已打开的文档 |
 
 ### 待做
 
 | # | 事项 | 说明 |
 |---|---|---|
 | 1 | **大文件（>100 MB）分段加载 / 内存映射** | 当前是整串读入 `string` |
-| 2 | **Linux / macOS 真机验证** | 目前只在 Windows 上跑过（见 [§9.2](#92-其它已知限制)） |
+| 2 | **桌面集成验证** | 完整 Linux 发行版和 macOS（见 [§9.2](#92-其它已知限制)） |
 | 3 | **拖放打开文件** | [§9.1](#91-平台能力现状) 表格里剩下的最后一项 |
 | 4 | **CI 三平台各自冒烟** | 三平台各自跑一次自检 |
 | 5 | **跨平台自绘标题栏** | `ExtendClientAreaToDecorationsHint` —— 收益只在非 Windows 上体现 |

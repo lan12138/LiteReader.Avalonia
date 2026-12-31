@@ -135,15 +135,15 @@ public static partial class SelfTest
             md.HandleKey(Key.Enter, KeyModifiers.Control);
             md.Insert("继续正文");
             failures += Check("Ctrl+Enter 离开代码区", doc.Text.EndsWith("```" + doc.NewLine + doc.NewLine + "继续正文", StringComparison.Ordinal));
-            var confirm = vm.ConfirmMarkdownClose;
+            var confirm = vm.AskSaveAsync;
             int requests = 0;
-            vm.ConfirmMarkdownClose = unsaved =>
+            vm.AskSaveAsync = (unsaved, prompt) =>
             {
-                requests += unsaved.Count;
-                return Task.FromResult(false);
+                if (unsaved == doc && prompt == SavePrompt.UnsavedChanges) requests++;
+                return Task.FromResult(SaveChoice.Cancel);
             };
-            await vm.CloseTabCommand.ExecuteAsync(tab);
-            vm.ConfirmMarkdownClose = confirm;
+            try { await vm.CloseTabCommand.ExecuteAsync(tab); }
+            finally { vm.AskSaveAsync = confirm; }
             failures += Check("取消关闭保留未保存的 Markdown", requests == 1 && vm.Tabs.Contains(tab) && doc.IsDirty);
 
             doc.SetText("- [ ] 待办\n- [x] 已完成", dirty: false);

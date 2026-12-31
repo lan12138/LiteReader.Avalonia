@@ -35,6 +35,10 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+#if FNOS
+        // 统一网关通过 Unix Socket 连接，无需桌面会话或 X11。
+        if (args is ["--fnos"]) return FnOS.Gateway.RunAsync().GetAwaiter().GetResult();
+#endif
         // 最先初始化启动守卫：环境探测 / 渲染决策 / 日志 / 未处理异常钩子。
         // ★ Begin 也必须在 try 里 —— 它自己抛异常同样会变成无窗口、无报错的静默退出。
         StartupGuard.BeginSession();
@@ -57,6 +61,7 @@ internal static class Program
         // 纯逻辑自检：不创建窗口、不需要显示环境
         if (EditFuzz.Requested(args)) return EditFuzz.Run(args);
         if (EditFuzz.BenchRequested(args)) return EditFuzz.RunBench();
+        if (args.Contains("--bench-search")) return SearchBench.RunAsync().GetAwaiter().GetResult();
         if (MdCoreCheck.Requested(args)) return MdCoreCheck.Run(MdCoreCheck.FileArg(args));
 
         // 诊断模式（--diag）：不开窗口，只输出环境与依赖报告
@@ -93,6 +98,8 @@ internal static class Program
         // Windows 专属平台选项：按环境决定软件渲染 / GPU 渲染（见 Diagnostics/StartupGuard.cs）
         if (OperatingSystem.IsWindows())
             builder = builder.With(StartupGuard.Win32Options());
+        else if (OperatingSystem.IsLinux() && StartupGuard.UseSoftwareRendering)
+            builder = builder.With(new X11PlatformOptions { RenderingMode = [X11RenderingMode.Software] });
 
         return builder.LogToTrace();
     }

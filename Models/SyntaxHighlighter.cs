@@ -11,7 +11,7 @@
 //   3) **新增 SQL 词括号**：BEGIN / END / CASE 当块括号处理，与 `()[]{}` 一起构成正确嵌套的
 //      深度与配对（`CASE...END`、`BEGIN...END` 能被当成一对高亮）。
 //      需要 LanguageMode 才能区分 —— 详见 LanguageMode.cs 的说明。
-//   4) 关键字表按语言拆开（CLike / Sql / Python / Go），着色仍用它们的并集，
+//   4) 关键字表按语言拆开（CLike / Sql / Python / Go），SQL 着色忽略大小写，其余代码使用并集，
 //      但**代码补全**按当前文件语言取对应的一份，避免在 .sql 里提示 C# 关键字。
 //
 // 算法与 LiteReader.cpp 的 scanLine 同源，但用 ReadOnlySpan<char> 零分配实现。
@@ -47,7 +47,7 @@ public static class SyntaxHighlighter
     public static string ResourceKey(TokenKind kind, int color)
         => kind == TokenKind.Bracket ? "Rb" + Math.Clamp(color, 0, RainbowColors - 1) : "Tok" + kind;
 
-    // ---------------- 关键字 / 类型表（按语言分开，着色用并集） ----------------
+    // ---------------- 关键字 / 类型表 ----------------
 
     private static readonly string[] KwCLike =
     [
@@ -65,6 +65,7 @@ public static class SyntaxHighlighter
         "SELECT","FROM","WHERE","INSERT","UPDATE","DELETE","CREATE","ALTER","DROP","TABLE","VIEW","INDEX",
         "BEGIN","END","CASE","WHEN","THEN","ELSE","PROCEDURE","FUNCTION","EXEC","DECLARE","SET","JOIN","ON",
         "INNER","LEFT","RIGHT","GROUP","ORDER","BY","HAVING","TOP","DISTINCT","UNION","AND","OR","NOT","NULL",
+        "IF","WHILE","RETURN","WITH","IN","IS","AS","LIKE","EXISTS","BETWEEN","ALL","VALUES","INTO","OUTER",
     ];
 
     private static readonly string[] KwPython =
@@ -84,7 +85,7 @@ public static class SyntaxHighlighter
         "Exception","IEnumerable","ICollection","IDictionary","Func","Action","int32","int64",
     ];
 
-    /// <summary>着色用的并集表 —— 见文件头「为什么不做逐语言着色」。</summary>
+    /// <summary>非 SQL 代码着色使用合并词表。</summary>
     private static readonly HashSet<string> Keywords = Merge(KwCLike, KwSql, KwPython, KwGo);
 
     private static readonly HashSet<string> Types = Merge(TyCLike);
@@ -118,9 +119,27 @@ public static class SyntaxHighlighter
     };
 
     /// <summary>
-    /// 该词是否是（合并集里的）关键字。供函数名收集排除 <c>if(</c> / <c>for(</c> / <c>while(</c> 这类。
+    /// 着色和函数名收集共用关键字判断，避免把 <c>if(</c> 等当成函数。
     /// </summary>
-    public static bool IsKeywordWord(ReadOnlySpan<char> word) => KeywordLookup.Contains(word);
+    public static bool IsKeywordWord(ReadOnlySpan<char> word, LanguageMode mode = LanguageMode.CLike)
+        => mode == LanguageMode.Sql ? SqlLookup.Contains(word) : KeywordLookup.Contains(word);
+
+    private static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> SqlLookup
+        = new HashSet<string>(KwSql, StringComparer.OrdinalIgnoreCase).GetAlternateLookup<ReadOnlySpan<char>>();
+
+    internal static int SqlBlockDirection(ReadOnlySpan<char> word)
+    {
+        if (word.Equals("END", StringComparison.OrdinalIgnoreCase)) return -1;
+        return word.Equals("BEGIN", StringComparison.OrdinalIgnoreCase) ||
+               word.Equals("CASE", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+    }
+
+    private static bool IsLineComment(ReadOnlySpan<char> line, int i, LanguageMode mode) => mode switch
+    {
+        LanguageMode.Python => line[i] == '#',
+        LanguageMode.Sql => line[i] == '-' && i + 1 < line.Length && line[i + 1] == '-',
+        _ => line[i] == '/' && i + 1 < line.Length && line[i + 1] == '/',
+    };
 
     // ---------------- 扫描 ----------------
 
@@ -141,6 +160,7 @@ public static class SyntaxHighlighter
         int n = line.Length;
         int i = 0;
         bool inComment = inState.InComment;
+        int nestedComments = inState.NestedComments;
         char inString = inState.InString;
         int depth = inState.Depth;
 
@@ -149,11 +169,11 @@ public static class SyntaxHighlighter
             // ---- 块注释续行 ----
             if (inComment)
             {
-                int close = FindBlockEnd(line, i);
+                int close = FindBlockEnd(line, i, mode, ref nestedComments);
                 if (close < 0)
                 {
                     Emit(tokens, i, n - i, TokenKind.Comment, 0);
-                    return new LineState(true, '\0', depth);
+                    return new LineState(true, '\0', depth, NestedComments: nestedComments);
                 }
                 Emit(tokens, i, close + 2 - i, TokenKind.Comment, 0);
                 i = close + 2;
@@ -169,7 +189,13 @@ public static class SyntaxHighlighter
                 while (j < n)
                 {
                     char ch = line[j];
-                    if (ch == '\\') { j += 2; continue; }                        // C 风格转义
+                    if (ch == '\\' && mode != LanguageMode.Sql) { j += 2; continue; }
+                    // SQL 字符串内的连续两个引号表示一个引号，路径中的反斜杠按字面量处理。
+                    if (mode == LanguageMode.Sql && ch == inString && j + 1 < n && line[j + 1] == ch)
+                    {
+                        j += 2;
+                        continue;
+                    }
                     if (ch == inString) { j++; closed = true; break; }
                     j++;
                 }
@@ -183,7 +209,7 @@ public static class SyntaxHighlighter
             char c = line[i];
 
             // 块注释起始
-            if (c == '/' && i + 1 < n && line[i + 1] == '*')
+            if (mode != LanguageMode.Python && c == '/' && i + 1 < n && line[i + 1] == '*')
             {
                 Emit(tokens, i, 2, TokenKind.Comment, 0);
                 i += 2;
@@ -191,22 +217,14 @@ public static class SyntaxHighlighter
                 continue;
             }
 
-            // 行注释（C 族 `//`；SQL 的 `--` 是另一套，见下）
-            if (c == '/' && i + 1 < n && line[i + 1] == '/')
-            {
-                Emit(tokens, i, n - i, TokenKind.Comment, 0);
-                return new LineState(false, '\0', depth);
-            }
-
-            // SQL 行注释 `--`（仅 SQL 模式：C 族里 -- 是自减运算符，不能当注释）
-            if (mode == LanguageMode.Sql && c == '-' && i + 1 < n && line[i + 1] == '-')
+            if (IsLineComment(line, i, mode))
             {
                 Emit(tokens, i, n - i, TokenKind.Comment, 0);
                 return new LineState(false, '\0', depth);
             }
 
             // 预处理指令
-            if (i == 0 && c == '#')
+            if (i == 0 && c == '#' && mode != LanguageMode.Sql)
             {
                 Emit(tokens, i, n - i, TokenKind.Preproc, 0);
                 return new LineState(false, '\0', depth);
@@ -224,7 +242,7 @@ public static class SyntaxHighlighter
             // ---- 彩虹括号：开括号取当前深度色，闭括号取「减一后」的深度色 ----
             if (c is '(' or '[' or '{')
             {
-                Emit(tokens, i, 1, TokenKind.Bracket, depth % RainbowColors);
+                Emit(tokens, i, 1, TokenKind.Bracket, depth % RainbowColors, merge: mode != LanguageMode.Sql);
                 depth++;
                 i++;
                 continue;
@@ -234,7 +252,7 @@ public static class SyntaxHighlighter
                 // depth 为 0 时的孤立右括号按第 0 色画 —— 与 C++ 的 `depth > 0 ? depth - 1 : 0` 一致，
                 // 不把 depth 减成负数（否则后面所有行的彩虹索引会整体错位）。
                 int d = depth > 0 ? depth - 1 : 0;
-                Emit(tokens, i, 1, TokenKind.Bracket, d % RainbowColors);
+                Emit(tokens, i, 1, TokenKind.Bracket, d % RainbowColors, merge: mode != LanguageMode.Sql);
                 if (depth > 0) depth--;
                 i++;
                 continue;
@@ -248,19 +266,18 @@ public static class SyntaxHighlighter
                 ReadOnlySpan<char> word = line[i..j];
 
                 // SQL 词括号：BEGIN / CASE 当左括号（取当前深度色后 depth++），END 当右括号。
-                // 大小写敏感 —— 全小写的 case（C# 的 switch 分支）不会被误判成块括号。
-                if (mode == LanguageMode.Sql && word.Length is 3 or 4 or 5
-                    && (word.SequenceEqual("BEGIN") || word.SequenceEqual("CASE") || word.SequenceEqual("END")))
+                int direction = mode == LanguageMode.Sql ? SqlBlockDirection(word) : 0;
+                if (direction != 0)
                 {
-                    if (word.SequenceEqual("END"))
+                    if (direction < 0)
                     {
                         int d = depth > 0 ? depth - 1 : 0;
-                        Emit(tokens, i, j - i, TokenKind.Bracket, d % RainbowColors);
+                        Emit(tokens, i, j - i, TokenKind.Bracket, d % RainbowColors, merge: false);
                         if (depth > 0) depth--;
                     }
                     else
                     {
-                        Emit(tokens, i, j - i, TokenKind.Bracket, depth % RainbowColors);
+                        Emit(tokens, i, j - i, TokenKind.Bracket, depth % RainbowColors, merge: false);
                         depth++;
                     }
                     i = j;
@@ -268,7 +285,7 @@ public static class SyntaxHighlighter
                 }
 
                 TokenKind kind = TokenKind.Default;
-                if (KeywordLookup.Contains(word)) kind = TokenKind.Keyword;
+                if (IsKeywordWord(word, mode)) kind = TokenKind.Keyword;
                 else if (TypeLookup.Contains(word)) kind = TokenKind.Type;
                 else if (word.Length > 0 && char.IsUpper(word[0]) && j < n && line[j] == '<') kind = TokenKind.Type;
                 Emit(tokens, i, j - i, kind, 0);
@@ -292,9 +309,8 @@ public static class SyntaxHighlighter
                 while (j < n && !char.IsLetterOrDigit(line[j]) && line[j] is not ('_' or '"' or '\''
                            or '(' or ')' or '[' or ']' or '{' or '}'))
                 {
-                    if (line[j] == '/' && j + 1 < n && (line[j + 1] == '/' || line[j + 1] == '*')) break;
-                    // 行尾 `; -- 注释`：运算符段不能把 -- 的第一个 - 吞掉，否则行尾注释认不出来
-                    if (mode == LanguageMode.Sql && line[j] == '-' && j + 1 < n && line[j + 1] == '-') break;
+                    if (IsLineComment(line, j, mode)) break;
+                    if (mode != LanguageMode.Python && line[j] == '/' && j + 1 < n && line[j + 1] == '*') break;
                     j++;
                 }
                 if (j == i) j = i + 1;
@@ -307,21 +323,34 @@ public static class SyntaxHighlighter
         //   ① 空行（while 一次都没进）处于注释/字符串中间时会丢状态；
         //   ② 行尾正好是 `/*` 或开引号（i == n 刚好退出 while）同样会丢状态；
         //   实测后果：SQL 块注释里夹一个空行，之后整段注释被当代码着色。
-        return new LineState(inComment, inString, depth);
+        return new LineState(inComment, inString, depth, NestedComments: nestedComments);
     }
 
     /// <summary>向后找 `*/` 的位置（不含），找不到返回 -1。</summary>
-    private static int FindBlockEnd(ReadOnlySpan<char> line, int from)
+    private static int FindBlockEnd(ReadOnlySpan<char> line, int from, LanguageMode mode, ref int nested)
     {
         for (int i = from; i + 1 < line.Length; i++)
-            if (line[i] == '*' && line[i + 1] == '/') return i;
+        {
+            if (line[i] == '*' && line[i + 1] == '/')
+            {
+                if (nested == 0) return i;
+                nested--;
+                i++;
+            }
+            else if (mode == LanguageMode.Sql && line[i] == '/' && line[i + 1] == '*')
+            {
+                nested++;
+                i++;
+            }
+        }
         return -1;
     }
 
-    private static void Emit(List<Token>? tokens, int start, int len, TokenKind kind, int color)
+    private static void Emit(List<Token>? tokens, int start, int len, TokenKind kind, int color, bool merge = true)
     {
         if (tokens is null || len <= 0) return;
-        if (tokens.Count > 0)
+        // SQL 配对时需要每个括号的独立边界。
+        if (merge && tokens.Count > 0)
         {
             Token last = tokens[^1];
             // ⚠️ 色号也必须相同才能合并：`((` 是两个不同深度的括号（第 0 色 + 第 1 色），

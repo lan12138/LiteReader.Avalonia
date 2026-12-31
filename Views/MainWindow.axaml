@@ -295,17 +295,17 @@
             <ControlTheme x:Key="TabItemWithMenu" TargetType="TabItem"
                           BasedOn="{StaticResource {x:Type TabItem}}">
               <Setter Property="ContextMenu">
-                <ContextMenu>
+                <ContextMenu Opened="OnTabMenuOpened">
                   <MenuItem Header="关闭标签"
                             Command="{Binding $parent[TabControl].((vm:MainWindowViewModel)DataContext).CloseTabCommand}"
-                            CommandParameter="{Binding SelectedItem, RelativeSource={RelativeSource AncestorType=TabControl}}" />
+                            CommandParameter="{Binding $parent[TabControl].((vm:MainWindowViewModel)DataContext).SelectedTab}" />
                   <Separator />
                   <MenuItem Header="关闭右侧标签"
                             Command="{Binding $parent[TabControl].((vm:MainWindowViewModel)DataContext).CloseTabsToRightCommand}"
-                            CommandParameter="{Binding SelectedItem, RelativeSource={RelativeSource AncestorType=TabControl}}" />
+                            CommandParameter="{Binding $parent[TabControl].((vm:MainWindowViewModel)DataContext).SelectedTab}" />
                   <MenuItem Header="关闭左侧标签"
                             Command="{Binding $parent[TabControl].((vm:MainWindowViewModel)DataContext).CloseTabsToLeftCommand}"
-                            CommandParameter="{Binding SelectedItem, RelativeSource={RelativeSource AncestorType=TabControl}}" />
+                            CommandParameter="{Binding $parent[TabControl].((vm:MainWindowViewModel)DataContext).SelectedTab}" />
                   <Separator />
                   <MenuItem Header="关闭全部标签"
                             Command="{Binding $parent[TabControl].((vm:MainWindowViewModel)DataContext).CloseAllTabsCommand}" />

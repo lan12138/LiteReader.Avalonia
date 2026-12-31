@@ -47,6 +47,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using LiteReader.Models;
 using LiteReader.Services;
 
@@ -59,7 +60,7 @@ public sealed class EditorSurface : Control
     /// 跨平台关键 —— Windows 有 Consolas，Linux 常见 DejaVu Sans Mono，macOS 是 Menlo；
     /// 中文字体三平台各不相同，必须都列上，否则中文会退化成方块或极难看的默认字形。
     /// </summary>
-    private static readonly FontFamily MonoFont = new(
+    internal static readonly FontFamily MonoFont = new(
         "Consolas, Menlo, DejaVu Sans Mono, JetBrains Mono, Liberation Mono, " +
         "Microsoft YaHei, PingFang SC, Noto Sans CJK SC, Source Han Sans SC, monospace");
 
@@ -173,6 +174,7 @@ public sealed class EditorSurface : Control
 
     private sealed class LineLayout
     {
+        public LineState StartState;
         public FormattedText[] Parts = [];
         public double[] X = [];
         public double[] W = [];
@@ -188,6 +190,7 @@ public sealed class EditorSurface : Control
     private readonly List<Token> _tokens = new(64);
     private readonly List<Run> _runs = new(64);
     private readonly Dictionary<int, LineLayout> _lineCache = new();
+    private DocumentModel? _observedDocument;
 
     private int _cacheDocVersion = -1;
     private int _cacheThemeVersion = -1;
@@ -248,7 +251,7 @@ public sealed class EditorSurface : Control
 
     /// <summary>
     /// 记下「收集标记时那份文本的实例」。文本被换过（任何真实编辑）它就不再相等，
-    /// 用于区分「真编辑」与「Save / 切语言这类只抬版本号的动作」（见 OnDocumentChanged）。
+    /// 保存和切换语言不改变文本，保留原有标记。
     /// </summary>
     private string? _markTextRef;
 
@@ -347,7 +350,7 @@ public sealed class EditorSurface : Control
     {
         EditorSettings.Changed -= OnGlobalSettingChanged;
         if (ThemeService.Current is { } t) t.Changed -= OnGlobalSettingChanged;
-        if (Document != null) Document.Changed -= OnDocumentChanged;
+        SubscribeDocument(null);
         _blink.Stop();
         if (ReferenceEquals(Focused, this)) Focused = null;
         base.OnDetachedFromVisualTree(e);
@@ -358,8 +361,9 @@ public sealed class EditorSurface : Control
         base.OnPropertyChanged(change);
         if (change.Property == DocumentProperty)
         {
-            if (change.GetOldValue<DocumentModel?>() is { } old) old.Changed -= OnDocumentChanged;
-            SubscribeDocument(change.GetNewValue<DocumentModel?>());
+            if (this.IsAttachedToVisualTree()) SubscribeDocument(Document);
+            _matchDocVersion = -1;
+            HideCompletion();
             InvalidateLineCache();
             ClampScrollToDocument();
             ClearMarks();                    // 换文档 → 上一个文档的分词标记不能留到新文档上
@@ -379,22 +383,28 @@ public sealed class EditorSurface : Control
 
     private void SubscribeDocument(DocumentModel? doc)
     {
-        if (doc is null) return;
-        doc.Changed -= OnDocumentChanged;
-        doc.Changed += OnDocumentChanged;
+        if (_observedDocument == doc) return;
+        if (_observedDocument is not null) _observedDocument.Changed -= OnDocumentChanged;
+        _observedDocument = doc;
+        if (doc is not null) doc.Changed += OnDocumentChanged;
     }
 
     private void OnDocumentChanged()
     {
-        InvalidateLineCache();
+        if (Document is not { } doc || _cacheDocVersion == doc.Version) return;
+        if (_cacheDocVersion + 1 == doc.Version && doc.LastEditedLine is int line)
+        {
+            _lineCache.Remove(line);
+            _cacheDocVersion = doc.Version;
+        }
+        else InvalidateLineCache();
         ClampScrollToDocument();
 
         // 文本真的变了就把分词标记清掉（对照原版：编辑时 g_markWord.clear()）——
         // 标记是按**偏移**记的，文本一动偏移就全错位，不清会点亮一堆无关的词。
         //
         // ⚠️ 判据用「字符串实例是否还是原来那个」而不是 Version：
-        //   Save() 与 Language 赋值都会抬 Version 并发 Changed，但文本一个字都没动。
-        //   按 Version 判的话，按一下 Ctrl+S 就会把双击高亮抹掉，看着像是程序抽风。
+        //   Language 赋值会抬 Version 并发 Changed，但文本一个字都没动。
         //   Replace 里是 string.Concat 重建整串，所以任何真实编辑都必然换实例。
         if (!ReferenceEquals(Document?.Text, _markTextRef)) ClearMarks();
 
@@ -465,10 +475,11 @@ public sealed class EditorSurface : Control
             _cacheGutterWidth = gutterW;
         }
 
-        if (_lineCache.TryGetValue(line, out LineLayout? cached)) return cached;
         if (doc is null) return new LineLayout();
+        LineState state = doc.GetLineStartState(line);
+        if (_lineCache.TryGetValue(line, out LineLayout? cached) && cached.StartState == state) return cached;
 
-        LineLayout layout = BuildLayout(doc, line, themes, fontSize);
+        LineLayout layout = BuildLayout(doc, line, state, themes, fontSize);
         if (doc.LineLength(line) <= MaxCachedLineChars)
         {
             if (_lineCache.Count >= MaxCacheLines) _lineCache.Clear();
@@ -477,12 +488,14 @@ public sealed class EditorSurface : Control
         return layout;
     }
 
-    private LineLayout BuildLayout(DocumentModel doc, int line, ThemeService? themes, double fontSize)
+    internal object LayoutForTest(int line) => LayoutOf(line);
+
+    private LineLayout BuildLayout(DocumentModel doc, int line, LineState state, ThemeService? themes, double fontSize)
     {
         ReadOnlySpan<char> text = doc.GetLine(line);
 
         _tokens.Clear();
-        SyntaxHighlighter.ScanLine(text, doc.GetLineStartState(line), _tokens, doc.Language);
+        SyntaxHighlighter.ScanLine(text, state, _tokens, doc.Language);
 
         // ---- 把 token 再切成「格宽同质」的段 ----
         // 段保留 token 的色号，括号才能按嵌套深度取彩虹色。
@@ -511,6 +524,7 @@ public sealed class EditorSurface : Control
         int count = _runs.Count;
         var lay = new LineLayout
         {
+            StartState = state,
             Parts = new FormattedText[count],
             X = new double[count],
             W = new double[count],
@@ -634,7 +648,7 @@ public sealed class EditorSurface : Control
         line = Math.Clamp(line, 0, doc.LineCount - 1);
         LineLayout lay = LayoutOf(line);
         int col = ColOfX(lay, p.X - TextOriginX);
-        return doc.OffsetOf(line, col);
+        return doc.TextBoundary(doc.OffsetOf(line, col));
     }
 
     // ---------------- 滚动 / 保证光标可见 ----------------
@@ -770,7 +784,7 @@ public sealed class EditorSurface : Control
                 HideCompletion();
                 if (cmd) MoveCaret(NextWordBoundary(doc, CaretOffset), shift);
                 else if (!shift && HasSelection) MoveCaret(SelEnd, false);
-                else MoveCaret(Math.Min(doc.CharCount, CaretOffset + 1), shift);
+                else MoveCaret(CaretOffset + 1, shift);
                 break;
 
             case Key.Up:
@@ -897,8 +911,19 @@ public sealed class EditorSurface : Control
         {
             char ch = t[0];
 
+            // 引号既是开符号也是闭符号。先检查已有的闭符号，避免再插入一对。
+            bool escaped = (ch is '"' or '\'') && (doc.Language is LanguageMode.CLike or LanguageMode.Python)
+                           && IsEscaped(doc.Text, CaretOffset);
+            if (!escaped && IsPairClose(ch) && !HasSelection &&
+                CaretOffset < doc.CharCount && doc.Text[CaretOffset] == ch)
+            {
+                SetCaret(CaretOffset + 1);
+                UpdateCompletion();
+                return true;
+            }
+
             // 尖括号只在「前面紧跟标识符」时配对（Vector<），免得 a < b 被补成 a < b>
-            bool pairOpen = IsPairOpen(ch)
+            bool pairOpen = !escaped && IsPairOpen(ch)
                 && !(ch == '<' && !(CaretOffset > 0 && IsWordChar(doc.Text[CaretOffset - 1])));
 
             if (pairOpen)
@@ -906,8 +931,9 @@ public sealed class EditorSurface : Control
                 char close = PairClose(ch);
                 if (HasSelection)
                 {
-                    string sel = doc.Text.Substring(SelStart, SelEnd - SelStart);
-                    ReplaceRange(SelStart, SelEnd - SelStart, string.Concat(ch, sel, close));
+                    int start = doc.TextBoundary(SelStart);
+                    int end = doc.TextBoundary(SelEnd, forward: true);
+                    ReplaceRange(start, end - start, string.Concat(ch, doc.Text[start..end], close));
                 }
                 else
                 {
@@ -917,20 +943,18 @@ public sealed class EditorSurface : Control
                 UpdateCompletion();
                 return true;
             }
-
-            // 输入的正是已有的闭括号 → 跳过它，而不是插成重复的一个
-            if (IsPairClose(ch) && !HasSelection
-                && CaretOffset < doc.CharCount && doc.Text[CaretOffset] == ch)
-            {
-                SetCaret(CaretOffset + 1);
-                UpdateCompletion();
-                return true;
-            }
         }
 
         ReplaceSelection(t);
         UpdateCompletion();
         return true;
+    }
+
+    private static bool IsEscaped(string text, int offset)
+    {
+        int i = offset;
+        while (i > 0 && text[i - 1] == '\\') i--;
+        return (offset - i) % 2 != 0;
     }
 
     private static bool IsPairOpen(char c)
@@ -952,7 +976,7 @@ public sealed class EditorSurface : Control
     {
         DocumentModel? doc = Document;
         if (doc is null) return;
-        offset = Math.Clamp(offset, 0, doc.CharCount);
+        offset = doc.TextBoundary(offset, forward: offset > CaretOffset);
         CaretOffset = offset;
         if (!extendSelection) AnchorOffset = offset;
         EnsureCaretVisible();
@@ -967,10 +991,10 @@ public sealed class EditorSurface : Control
         int line = doc.LineIndexOf(CaretOffset);
         int col = _desiredCol >= 0 ? _desiredCol : CaretOffset - doc.LineStartOffset(line);
         int target = Math.Clamp(line + deltaLines, 0, doc.LineCount - 1);
-        int offset = doc.OffsetOf(target, col);
+        int offset = doc.TextBoundary(doc.OffsetOf(target, col));
 
-        _desiredCol = col;                  // 上下移动时保持目标列，短行不会把列号吃掉
         CaretOffset = offset;
+        _desiredCol = col;                  // CaretOffset 的变更回调会重置目标列
         if (!extendSelection) AnchorOffset = offset;
         EnsureCaretVisible();
         InvalidateVisual();
@@ -1001,8 +1025,11 @@ public sealed class EditorSurface : Control
         DocumentModel? doc = Document;
         if (doc is null || IsReadOnly) return;
 
-        doc.Replace(start, length, insert);
-        int caret = start + insert.Length;
+        // 选区、查找结果或按键给出的端点可能落在字符内部。删除时向两边扩展。
+        int end = doc.TextBoundary(start + length, forward: length > 0);
+        start = doc.TextBoundary(start);
+        doc.Replace(start, end - start, insert);
+        int caret = doc.TextBoundary(start + insert.Length, forward: true);
         AnchorOffset = caret;
         CaretOffset = caret;
         EnsureCaretVisible();
@@ -1062,25 +1089,40 @@ public sealed class EditorSurface : Control
 
     // ---------------- 剪贴板 ----------------
 
-    private async Task CopyAsync(bool cut)
+    private Task CopyAsync(bool cut) => CopyAsync(cut, text =>
+    {
+        var clip = TopLevel.GetTopLevel(this)?.Clipboard
+            ?? throw new InvalidOperationException("剪贴板不可用");
+        return clip.SetTextAsync(text);
+    });
+
+    internal async Task CopyAsync(bool cut, Func<string, Task> writeText)
     {
         DocumentModel? doc = Document;
-        if (doc is null || !HasSelection) return;
-        string s = doc.Text.Substring(SelStart, SelEnd - SelStart);
+        if (doc is null || !HasSelection || (cut && IsReadOnly)) return;
+        var selection = (doc.Version, AnchorOffset, CaretOffset);
+        int start = doc.TextBoundary(SelStart);
+        int end = doc.TextBoundary(SelEnd, forward: true);
         try
         {
-            var clip = TopLevel.GetTopLevel(this)?.Clipboard;
-            if (clip is not null) await clip.SetTextAsync(s);
+            await writeText(doc.Text[start..end]);
         }
-        catch { /* 剪贴板被别的进程占用等情况：静默忽略，不打断编辑 */ }
+        catch (Exception ex)
+        {
+            StatusReported?.Invoke($"无法写入剪贴板：{ex.Message}");
+            return;
+        }
 
-        if (cut) ReplaceSelection(string.Empty);
+        // 等待剪贴板的过程中，用户可能已经切换文档、编辑文本或改变选区。
+        if (cut && Document == doc && selection == (doc.Version, AnchorOffset, CaretOffset))
+            ReplaceRange(start, end - start, string.Empty);
     }
 
     private async Task PasteAsync()
     {
         DocumentModel? doc = Document;
         if (doc is null || IsReadOnly) return;
+        var selection = (doc.Version, AnchorOffset, CaretOffset);
         string? t;
         try
         {
@@ -1091,7 +1133,8 @@ public sealed class EditorSurface : Control
         }
         catch { return; }
 
-        if (string.IsNullOrEmpty(t)) return;
+        if (string.IsNullOrEmpty(t) || Document != doc ||
+            selection != (doc.Version, AnchorOffset, CaretOffset)) return;
         // 粘贴的换行统一成该文档的风格：在 Linux 上编辑 Windows 文件不会把 CRLF 打散
         t = t.Replace("\r\n", "\n").Replace('\r', '\n');
         if (doc.NewLine != "\n") t = t.Replace("\n", doc.NewLine);
@@ -1189,8 +1232,8 @@ public sealed class EditorSurface : Control
             b = Math.Min(text.Length, offset + 1);
         }
 
-        AnchorOffset = a;
-        CaretOffset = b;
+        AnchorOffset = doc.TextBoundary(a);
+        CaretOffset = doc.TextBoundary(b, forward: true);
 
         // 只有真的命中一个整词时才点亮：退化分支选中的是标点/空白，铺色毫无意义。
         // 两端都校验一次 IsWordChar —— WordBoundsAt 向左是无条件扩展的，
@@ -1212,7 +1255,7 @@ public sealed class EditorSurface : Control
         if (doc is null) return;
         int line = doc.LineIndexOf(offset);
         AnchorOffset = doc.LineStartOffset(line);
-        CaretOffset = doc.LineHasNewline(line) ? doc.LineEndOffset(line) + 1 : doc.LineEndOffset(line);
+        CaretOffset = doc.OffsetOf(line + 1, 0);
         _dragging = false;
         HideCompletion();
     }
@@ -1481,6 +1524,11 @@ public sealed class EditorSurface : Control
         menu.Items.Add(miTerminal);
         menu.Items.Add(new Separator());
         menu.Items.Add(_miGoToDef);
+        menu.Opened += (_, e) =>
+        {
+            if (e.Source == menu && TopLevel.GetTopLevel(this) is MainWindow main)
+                main.PrepareDiffMenu(menu, DataContext as LiteReader.ViewModels.DocumentTabViewModel);
+        };
         return menu;
     }
 
@@ -1635,8 +1683,7 @@ public sealed class EditorSurface : Control
         }
         if (_compCaret == CaretOffset && _compDocVersion == doc.Version && CompletionVisible) return;
 
-        IReadOnlyList<CompletionItem> items = CompletionEngine.Suggest(doc, CaretOffset);
-        (int wordStart, _) = CompletionEngine.WordPrefix(doc, CaretOffset);
+        IReadOnlyList<CompletionItem> items = CompletionEngine.Suggest(doc, CaretOffset, out int wordStart);
 
         _compItems.Clear();
         _compItems.AddRange(items);
@@ -1714,7 +1761,7 @@ public sealed class EditorSurface : Control
     {
         DocumentModel? doc = Document;
         if (doc is null) return;
-        offset = Math.Clamp(offset, 0, doc.CharCount);
+        offset = doc.TextBoundary(offset);
         AnchorOffset = offset;
         CaretOffset = offset;
         EnsureCaretVisible();
@@ -1726,8 +1773,8 @@ public sealed class EditorSurface : Control
     {
         DocumentModel? doc = Document;
         if (doc is null) return;
-        AnchorOffset = Math.Clamp(start, 0, doc.CharCount);
-        CaretOffset = Math.Clamp(end, 0, doc.CharCount);
+        AnchorOffset = doc.TextBoundary(start, forward: start > end);
+        CaretOffset = doc.TextBoundary(end, forward: end > start);
         EnsureCaretVisible();
         InvalidateVisual();
     }

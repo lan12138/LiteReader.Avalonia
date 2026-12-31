@@ -1,0 +1,60 @@
+#!/bin/bash
+# 飞牛会用软件包的独立用户调用。所有状态与文档都在应用私有目录中。
+set -eu
+: "${TRIM_APPDEST:?}" "${TRIM_PKGVAR:?}"
+program="$TRIM_APPDEST/server/LiteReader"
+socket="$TRIM_APPDEST/app.sock"
+pidfile="$TRIM_PKGVAR/server.pid"
+log="$TRIM_PKGVAR/server.log"
+export HOME="$TRIM_PKGVAR" XDG_DATA_HOME="$TRIM_PKGVAR/data" XDG_CONFIG_HOME="$TRIM_PKGVAR/config"
+export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_EnableDiagnostics=0
+umask 077
+
+running() {
+    [ -r "$pidfile" ] || return 1
+    local pid
+    pid=$(cat "$pidfile")
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] && [ "/proc/$pid/exe" -ef "$program" ]
+}
+start() {
+    if running; then [ -S "$socket" ]; return; fi
+    cd "$TRIM_APPDEST"
+    mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME"
+    [ -x "$program" ] || chmod u+x "$program"
+    if [ -S "$socket" ]; then rm -f -- "$socket"; fi
+    # 首次启动每个版本时，在真实设备上核对增量编辑与撤销、重做。
+    local flag="$TRIM_PKGVAR/tested-${TRIM_APPVER:?}"
+    if [ ! -f "$flag" ]; then
+        "$program" --fuzz 3000 > "$TRIM_PKGVAR/fuzz.log" 2>&1 || return 1
+        touch "$flag"
+    fi
+    "$program" --fnos < /dev/null >> "$log" 2>&1 &
+    local pid=$!
+    printf '%s\n' "$pid" > "$pidfile"
+    for ((n=0; n<150; n++)); do
+        if ! kill -0 "$pid" 2>/dev/null; then return 1; fi
+        if [ -S "$socket" ]; then return 0; fi
+        sleep 0.1
+    done
+    stop
+    return 1
+}
+stop() {
+    if running; then
+        kill -TERM "$(cat "$pidfile")"
+        for ((n=0; n<100; n++)); do
+            if ! running; then break; fi
+            sleep 0.1
+        done
+        if running; then return 1; fi
+    fi
+    rm -f -- "$pidfile"
+    if [ -S "$socket" ]; then rm -f -- "$socket"; fi
+}
+case "${1:-}" in
+    start) start ;;
+    stop) stop ;;
+    restart) stop; start ;;
+    status) running && [ -S "$socket" ] || exit 3 ;;
+    *) exit 1 ;;
+esac

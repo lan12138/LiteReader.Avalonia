@@ -16,6 +16,7 @@
 //   · 编码：UTF-8 / UTF-8 BOM / UTF-16 BOM 直接判定；其余按 UTF-8 严格解码试探，
 //     失败再回退 GBK(936)。GBK 依赖 CodePagesEncodingProvider，三个平台都可用（随共享框架分发）。
 
+using System.Globalization;
 using System.Text;
 using MD.Markdown;
 
@@ -40,8 +41,9 @@ namespace LiteReader.Models;
 /// 标记语言（Markup）专用：该行起始处是否处于 <c>&lt;![CDATA[ ... ]]&gt;</c> 内部（可跨行）；
 /// 其余模式恒为 false。
 /// </param>
+/// <param name="NestedComments">SQL 块注释在最外层内继续嵌套的层数。</param>
 public readonly record struct LineState(bool InComment, char InString, int Depth = 0,
-                                        bool InTag = false, bool InCdata = false)
+                                        bool InTag = false, bool InCdata = false, int NestedComments = 0)
 {
     public static readonly LineState None = new(false, '\0', 0);
 }
@@ -59,7 +61,7 @@ public sealed class DocumentModel
     //
     // 与「整篇快照」相比：一次按键只记「被替换区间 + 删除串 + 插入串」，
     // 大文件下内存占用与编辑规模成正比、与文件大小无关。
-    private readonly record struct EditStep(int Start, string Del, string Ins);
+    private readonly record struct EditStep(int Start, string Del, string Ins, long Before, long After);
 
     private enum EditKind { None, Insert, Backspace, Delete }
 
@@ -87,6 +89,9 @@ public sealed class DocumentModel
     /// <summary>文档版本号：文本每变一次 +1，供渲染层判断缓存是否失效。</summary>
     public int Version { get; private set; }
 
+    /// <summary>仅当最近一次版本变化局限在一行内时，记录可局部更新的行号。</summary>
+    internal int? LastEditedLine { get; private set; }
+
     /// <summary>文本或脏标记发生变化时触发（渲染层订阅后重绘）。</summary>
     public event Action? Changed;
 
@@ -110,6 +115,7 @@ public sealed class DocumentModel
             // 语言变了，之前按旧规则推出来的块括号/深度全部作废
             ResetTransientState();
             InvalidateFunctionNames();
+            LastEditedLine = null;
             Version++;
             Changed?.Invoke();
         }
@@ -117,16 +123,10 @@ public sealed class DocumentModel
 
     private LanguageMode _language = LanguageMode.Plain;
 
-    /// <summary>上次保存/载入时的撤销栈深度。</summary>
-    private int _cleanUndoDepth;
-
-    /// <summary>
-    /// 是否有未保存的改动。
-    /// 用「撤销栈深度是否回到保存点」判断，而不是一个只置位不清除的脏标记 ——
-    /// 这样「改了几处又全部撤销回原样」会正确地变回干净状态（LiteReader.cpp 是粘性标记，
-    /// 撤销回去标题仍然带 *，这里顺手把那个小毛病修掉了）。
-    /// </summary>
-    public bool IsDirty => _undo.Count != _cleanUndoDepth;
+    // 撤销后分叉、历史裁剪都可能让不同文本拥有相同的栈深度。
+    // 历史节点标识随撤销/重做往返，Version 则始终递增，供缓存使用。
+    private long _nextRevision, _revision, _savedRevision;
+    public bool IsDirty => _revision != _savedRevision;
 
     /// <summary>本文件使用的换行风格（Load 时探测；新文件按当前平台惯例）。</summary>
     public string NewLine { get; private set; } = Environment.NewLine;
@@ -186,6 +186,25 @@ public sealed class DocumentModel
         return LineStartOffset(line) + Math.Clamp(column, 0, LineLength(line));
     }
 
+    /// <summary>将 UTF-16 偏移对齐到用户可见字符的边界，包括 CRLF 和组合 emoji。</summary>
+    public int TextBoundary(int offset, bool forward = false)
+    {
+        if (offset <= 0) return 0;
+        if (offset >= _text.Length) return _text.Length;
+        if (_text[offset - 1] == '\r' && _text[offset] == '\n')
+            return forward ? offset + 1 : offset - 1;
+        if (char.IsAscii(_text[offset - 1]) && char.IsAscii(_text[offset])) return offset;
+
+        int pos = LineStartOffset(LineIndexOf(offset));
+        while (pos < offset)
+        {
+            int next = pos + StringInfo.GetNextTextElementLength(_text.AsSpan(pos));
+            if (next > offset) return forward ? next : pos;
+            pos = next;
+        }
+        return pos;
+    }
+
     // ---------------- 装载 / 保存 ----------------
 
     public void SetText(string text, bool dirty = true)
@@ -197,93 +216,121 @@ public sealed class DocumentModel
         _undo.Clear();
         _redo.Clear();
         _lastKind = EditKind.None;
-        _cleanUndoDepth = dirty ? -1 : 0;   // -1 表示「刚载入就被视为有改动」（新建未命名文档用）
+        _revision = ++_nextRevision;
+        _savedRevision = dirty ? -1 : _revision;
+        LastEditedLine = null;
         Version++;
         Changed?.Invoke();
     }
 
     /// <summary>从磁盘读入并识别编码。</summary>
-    public void Load(string path)
+    public void Load(string path) => Load(path, detectMarkdown: true);
+
+    internal void Load(string path, bool detectMarkdown)
     {
         byte[] bytes = File.ReadAllBytes(path);
         string text;
-        _markdownFormat = null;
-        if (IsMarkdownPath(path))
+        TextFileFormat? format = null;
+        if (detectMarkdown && IsMarkdownPath(path))
         {
             var decoded = TextEncodingDetector.Decode(bytes);
-            _markdownFormat = TextFileFormat.From(decoded, decoded.Text);
+            format = TextFileFormat.From(decoded, decoded.Text);
             EncodingName = decoded.EncodingName.ToUpperInvariant().Replace("-LE", " LE").Replace("-BE", " BE");
             HasBom = decoded.HadBom;
             // 行索引和源码编辑器以 LF 为行界。只在内存中展开孤立 CR，磁盘仍按原格式写回。
-            text = _markdownFormat.NewLine == "\r" ? TextFileFormat.ToLf(decoded.Text) : decoded.Text;
-            NewLine = _markdownFormat.NewLine == "\r" ? "\n" : _markdownFormat.NewLine;
+            text = format.NewLine == "\r" ? TextFileFormat.ToLf(decoded.Text) : decoded.Text;
+            NewLine = format.NewLine == "\r" ? "\n" : format.NewLine;
         }
         else
         {
             (text, EncodingName, HasBom) = Decode(bytes);
             NewLine = DetectNewLine(text);
         }
+        _markdownFormat = format;
         FilePath = path;
         Language = LanguageDetect.FromPath(path);
         SetText(text, dirty: false);   // SetText 会一并清空撤销历史
     }
 
-    /// <summary>按原编码写回（不覆盖 BOM 判定结果）。</summary>
-    public void Save(string? path = null)
+    /// <summary>默认按原编码写回。仅在用户确认后转存为无 BOM 的 UTF-8。</summary>
+    public void Save(string? path = null, bool convertToUtf8 = false)
     {
         string target = path ?? FilePath;
         if (string.IsNullOrEmpty(target)) throw new InvalidOperationException("未指定保存路径");
 
+        string name = convertToUtf8 ? "UTF-8" : EncodingName;
+        bool bom = !convertToUtf8 && HasBom;
         if (_markdownFormat is { } format)
         {
+            if (convertToUtf8) format = new TextFileFormat { NewLine = format.NewLine };
             byte[] bytes = format.Encode(_text, out bool lossy, normalizeNewLines: format.NewLine == "\r");
             if (lossy)
-                throw new InvalidOperationException($"部分字符无法用 {EncodingName} 表示，原文件未修改。");
-            SaveMarkdown(target, bytes);
+                throw new EncoderFallbackException($"部分字符无法用 {EncodingName} 表示，原文件未修改。");
+            var file = new FileInfo(target);
+            if (!file.Exists || file.Length != bytes.Length || !File.ReadAllBytes(target).AsSpan().SequenceEqual(bytes))
+                WriteAtomic(target, stream => stream.Write(bytes));
+            _markdownFormat = format;
         }
         else
         {
-            Encoding enc = EncodingName switch
+            Encoding encoding = SaveEncoding(name, bom);
+            WriteAtomic(target, stream =>
             {
-                "GBK" => Encoding.GetEncoding(936),
-                "UTF-16 LE" => new UnicodeEncoding(false, HasBom),
-                "UTF-16 BE" => new UnicodeEncoding(true, HasBom),
-                _ => new UTF8Encoding(HasBom),
-            };
-            File.WriteAllText(target, _text, enc);
+                using var writer = new StreamWriter(stream, encoding, 16 * 1024, leaveOpen: true);
+                writer.Write(_text);
+            });
         }
 
         FilePath = target;
+        EncodingName = name;
+        HasBom = bom;
+        _savedRevision = _revision;
+        BreakUndoCoalescing();
 
         // 另存成别的扩展名时语言可能变了（.txt → .sql）。
         // 语言影响 BEGIN/END 是否算块括号，所以交给 Language 的 setter 去作废跨行状态。
         if (Language == LanguageMode.Plain) Language = LanguageDetect.FromPath(target);
 
-        _cleanUndoDepth = _undo.Count;     // 当前状态即保存点
-        BreakUndoCoalescing();
-        Version++;
         Changed?.Invoke();
     }
 
-    // 同目录临时文件写完再替换，写入失败时保留原件。符号链接应更新目标文件本身。
-    private static void SaveMarkdown(string target, byte[] bytes)
+    internal static Encoding SaveEncoding(string name, bool bom) => name switch
     {
-        string path = Path.GetFullPath(target);
+        "GBK" => Encoding.GetEncoding(936, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback),
+        "UTF-16 LE" => new UnicodeEncoding(false, bom, true),
+        "UTF-16 BE" => new UnicodeEncoding(true, bom, true),
+        _ => new UTF8Encoding(bom, throwOnInvalidBytes: true),
+    };
+
+    private static void WriteAtomic(string path, Action<Stream> write)
+    {
         var file = new FileInfo(path);
-        if (file.Exists && file.LinkTarget != null)
-            path = file.ResolveLinkTarget(true)?.FullName ?? throw new IOException("无法解析文件链接");
-        if (File.Exists(path) && new FileInfo(path).Length == bytes.Length
-            && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes)) return;
-        string temp = Path.Combine(Path.GetDirectoryName(path)!, $".litereader-{Guid.NewGuid():N}.tmp");
+        // 保存通过软链接打开的文件时，保留链接本身。
+        if (file.LinkTarget is not null)
+            file = file.ResolveLinkTarget(returnFinalTarget: true) as FileInfo
+                ?? throw new IOException("无法确定链接指向的文件。");
+        if (file.Exists && file.IsReadOnly) throw new UnauthorizedAccessException("文件为只读。");
+
+        // 同目录写完并刷盘才替换。编码、磁盘或锁冲突失败时不能截断原文件。
+        string temp = Path.Combine(file.DirectoryName!, $".litereader-{Guid.NewGuid():N}.tmp");
+        bool created = false;
         try
         {
-            File.WriteAllBytes(temp, bytes);
-            if (File.Exists(path)) File.Replace(temp, path, null, ignoreMetadataErrors: true);
-            else File.Move(temp, path);
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                if (!OperatingSystem.IsWindows() && file.Exists)
+                    File.SetUnixFileMode(temp, File.GetUnixFileMode(file.FullName));
+                write(stream);
+                stream.Flush(flushToDisk: true);
+            }
+            if (file.Exists) File.Replace(temp, file.FullName, null);
+            else File.Move(temp, file.FullName);
+            created = false;
         }
         finally
         {
-            if (File.Exists(temp)) File.Delete(temp);
+            if (created) File.Delete(temp);
         }
     }
 
@@ -315,6 +362,8 @@ public sealed class DocumentModel
         int oldCount = _lineCount;                                        // 恒 >= 1
         int firstLine = LineIndexOf(start);                               // start 之前的偏移没变，旧索引即可
         int lastLine = length > 0 ? LineIndexOf(start + length - 1) : firstLine;
+        bool singleLine = firstLine == lastLine && start + length <= LineEndOffset(firstLine)
+                          && !insert.Contains('\n');
 
         // ---- 文本替换：整串重建。19 MB 下 memcpy 约 2 ms，是可接受的代价；
         //      真正贵的是行索引重扫，已改为增量（见下）。----
@@ -401,10 +450,11 @@ public sealed class DocumentModel
 
         _lineCount = newCount;
 
-        // 脏标记不用显式置位：撤销栈深度变了，IsDirty 自然为真。
-
-        // ---- 跨行着色状态失效：firstLine 自身的起始状态仍有效，其后的要重算 ----
-        if (_stateComputed > firstLine + 1) _stateComputed = firstLine + 1;
+        // 单行改动若没有改变传给下一行的状态，后面的状态也保持有效。
+        LastEditedLine = singleLine ? firstLine : null;
+        if (_stateComputed > firstLine + 1 && (!singleLine ||
+            SyntaxHighlighter.ScanLine(GetLine(firstLine), _lineState[firstLine], null, Language) != _lineState[firstLine + 1]))
+            _stateComputed = firstLine + 1;
         if (_stateComputed > LineCount) _stateComputed = LineCount;
         if (_stateComputed < 1) _stateComputed = 1;
         EnsureStateCapacity();
@@ -473,25 +523,21 @@ public sealed class DocumentModel
             && ((kind == EditKind.Insert && insert.Length == 1 && start == _lastEditEnd)
                 || (kind == EditKind.Backspace && start + 1 == _lastEditEnd));
 
+        long next = ++_nextRevision;
         if (canMerge)
         {
             EditStep last = _undo[^1];
             _undo[^1] = kind == EditKind.Insert
-                ? last with { Ins = last.Ins + insert }
-                : last with { Start = start, Del = _text.Substring(start, 1) + last.Del };
+                ? last with { Ins = last.Ins + insert, After = next }
+                : last with { Start = start, Del = _text.Substring(start, 1) + last.Del, After = next };
         }
         else
         {
-            // 从撤销后的旧版本分叉，原保存点已不可达。
-            if (_cleanUndoDepth > _undo.Count) _cleanUndoDepth = -1;
-            _undo.Add(new EditStep(start, _text.Substring(start, length), insert));
-            if (_undo.Count > MaxUndoSteps)
-            {
-                _undo.RemoveAt(0);
-                if (_cleanUndoDepth >= 0) _cleanUndoDepth--;
-            }
+            _undo.Add(new EditStep(start, _text.Substring(start, length), insert, _revision, next));
+            if (_undo.Count > MaxUndoSteps) _undo.RemoveRange(0, _undo.Count - MaxUndoSteps);
         }
 
+        _revision = next;
         _redo.Clear();
         _lastKind = kind;
         _lastEditTick = now;
@@ -507,8 +553,9 @@ public sealed class DocumentModel
         if (_undo.Count == 0) return -1;
         EditStep s = _undo[^1];
         _undo.RemoveAt(_undo.Count - 1);
-        ApplyStep(s.Start, s.Ins.Length, s.Del);
+        _revision = s.Before;
         _redo.Add(s);
+        ApplyStep(s.Start, s.Ins.Length, s.Del);
         _lastKind = EditKind.None;
         return s.Start + s.Del.Length;
     }
@@ -520,6 +567,7 @@ public sealed class DocumentModel
         if (_redo.Count == 0) return -1;
         EditStep s = _redo[^1];
         _redo.RemoveAt(_redo.Count - 1);
+        _revision = s.After;
         _undo.Add(s);
         ApplyStep(s.Start, s.Del.Length, s.Ins);
         _lastKind = EditKind.None;
@@ -539,7 +587,7 @@ public sealed class DocumentModel
     private bool _suppressHistory;
 
     /// <summary>
-    /// 仅供自检使用：打断相邻编辑的合并窗口，让每一步都独立成一步历史。
+    /// 保存或自检时打断相邻编辑的合并窗口。
     /// 撤销/重做的差分对拍需要「编辑步数 == 历史步数」这个前提，否则连续单字符输入
     /// 会被合并成一步，对拍逻辑无法逆推快照。
     /// </summary>
@@ -618,7 +666,8 @@ public sealed class DocumentModel
         if (_funcNamesVersion == Version) return _funcNames;
 
         long now = Environment.TickCount64;
-        if (_funcNames.Length > 0 && now - _funcNamesTick < FuncRebuildThrottleMs)
+        // 空列表也是有效结果，尤其是日志和没有函数定义的代码。
+        if (_funcNamesVersion >= 0 && now - _funcNamesTick < FuncRebuildThrottleMs)
             return _funcNames;                 // 太频繁：先沿用旧表
 
         _funcNames = ScanFunctionNames();
@@ -630,11 +679,12 @@ public sealed class DocumentModel
     private string[] ScanFunctionNames()
     {
         int cap = Math.Min(_text.Length, FuncScanCapChars);
+        if (!_text.AsSpan(0, cap).Contains('(')) return [];
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var names = new List<string>();
 
         int i = 0;
-        while (i < cap)
+        while (i < cap && names.Count < FuncNamesMax)
         {
             char c = _text[i];
             if (!(char.IsLetter(c) || c == '_')) { i++; continue; }
@@ -648,9 +698,9 @@ public sealed class DocumentModel
             if (j >= cap || _text[j] != '(') continue;
 
             ReadOnlySpan<char> name = _text.AsSpan(s, e - s);
-            if (SyntaxHighlighter.IsKeywordWord(name)) continue;   // if( / for( 之类不是函数
-            if (seen.Add(_text.Substring(s, e - s)) && names.Count < FuncNamesMax)
-                names.Add(_text.Substring(s, e - s));
+            if (SyntaxHighlighter.IsKeywordWord(name, Language)) continue;   // if( / for( 之类不是函数
+            string candidate = name.ToString();
+            if (seen.Add(candidate)) names.Add(candidate);
         }
         return [.. names];
     }

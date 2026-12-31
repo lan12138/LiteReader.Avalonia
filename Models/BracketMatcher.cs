@@ -36,6 +36,7 @@ public static class BracketMatcher
         string text = doc.Text;
         if (caretOffset < 0 || caretOffset >= text.Length) return false;
 
+        if (doc.Language == LanguageMode.Sql) return TryFindSql(doc, caretOffset, out pair);
         char c = text[caretOffset];
 
         int openIdx = OpenChars.IndexOf(c);
@@ -56,61 +57,59 @@ public static class BracketMatcher
             return true;
         }
 
-        // ---- SQL 词括号 ----
-        if (doc.Language != LanguageMode.Sql) return false;
-        (int ws, int we) = WordBoundsAt(text, caretOffset);
-        if (we <= ws) return false;
+        return false;
+    }
 
-        ReadOnlySpan<char> word = text.AsSpan(ws, we - ws);
-        bool isOpenWord = word.SequenceEqual("BEGIN") || word.SequenceEqual("CASE");
-        bool isCloseWord = word.SequenceEqual("END");
-        if (!isOpenWord && !isCloseWord) return false;
+    // SQL 两个方向都只看着色器产出的括号，复用其字符串、行注释和跨行注释状态。
+    private static bool TryFindSql(DocumentModel doc, int caret, out BracketPair pair)
+    {
+        pair = default;
+        char c = doc.Text[caret];
+        int type = OpenChars.IndexOf(c);
+        bool opening = type >= 0;
+        if (!opening) type = CloseChars.IndexOf(c);
+        int start = caret, length = 1, direction = opening ? 1 : -1;
+        if (type < 0)
+        {
+            if (!WordMarker.IsWordChar(c)) return false;
+            var (a, b) = WordMarker.WordBoundsAt(doc.Text, caret);
+            start = a;
+            length = b - a;
+            direction = SyntaxHighlighter.SqlBlockDirection(doc.Text.AsSpan(start, length));
+            if (direction == 0) return false;
+        }
 
-        if (isOpenWord)
+        int line = doc.LineIndexOf(caret);
+        LineState state = doc.GetLineStartState(line);
+        var tokens = new List<Token>();
+        int depth = 0;
+        while ((uint)line < (uint)doc.LineCount)
         {
-            // 自身已占一层，栈初值 1
-            int stack = 1;
-            int i = we;
-            while (i < text.Length)
+            tokens.Clear();
+            var text = doc.GetLine(line);
+            state = SyntaxHighlighter.ScanLine(text, state, tokens, LanguageMode.Sql);
+            for (int i = direction > 0 ? 0 : tokens.Count - 1; (uint)i < (uint)tokens.Count; i += direction)
             {
-                while (i < text.Length && !IsWordChar(text[i])) i++;
-                if (i >= text.Length) break;
-                int a = i;
-                while (i < text.Length && IsWordChar(text[i])) i++;
-                int kind = SqlWordKind(text, a);
-                if (kind == 1) stack++;
-                else if (kind == -1 && --stack == 0)
-                {
-                    pair = new BracketPair(ws, we - ws, a, i - a);
-                    return true;
-                }
+                Token token = tokens[i];
+                if (token.Kind != TokenKind.Bracket) continue;
+                int offset = doc.LineStartOffset(line) + token.Start;
+                if (depth == 0 && offset != start) continue;
+                int sign;
+                if (type < 0)
+                    sign = SyntaxHighlighter.SqlBlockDirection(text.Slice(token.Start, token.Length));
+                else
+                    sign = text[token.Start] == OpenChars[type] ? 1 : text[token.Start] == CloseChars[type] ? -1 : 0;
+                if (sign == 0) continue;
+                depth += sign * direction;
+                if (depth != 0) continue;
+                pair = direction > 0 ? new(start, length, offset, token.Length) : new(offset, token.Length, start, length);
+                return true;
             }
-            return false;
+            if (depth == 0) return false; // 光标处的词实际位于字符串或注释内。
+            line += direction;
+            if (direction < 0 && line >= 0) state = doc.GetLineStartState(line);
         }
-        else
-        {
-            int stack = 1;
-            int i = ws - 1;
-            while (i >= 0)
-            {
-                while (i >= 0 && !IsWordChar(text[i])) i--;
-                if (i < 0) break;
-                int b = i;
-                while (b >= 0 && IsWordChar(text[b])) b--;
-                b++;
-                int kind = SqlWordKind(text, b);
-                if (kind == -1) stack++;
-                else if (kind == 1 && --stack == 0)
-                {
-                    int be = b;
-                    while (be < text.Length && IsWordChar(text[be])) be++;
-                    pair = new BracketPair(b, be - b, ws, we - ws);
-                    return true;
-                }
-                i = b - 1;
-            }
-            return false;
-        }
+        return false;
     }
 
     /// <summary>从 pos 起向右找配对的闭括号（同类型，按栈计数）。找不到返回 -1。</summary>
@@ -138,28 +137,4 @@ public static class BracketMatcher
         }
         return -1;
     }
-
-    /// <summary>该偏移所在整词（不含周围非词字符）。</summary>
-    private static (int Start, int End) WordBoundsAt(string text, int offset)
-    {
-        if (offset < 0 || offset >= text.Length || !IsWordChar(text[offset])) return (0, 0);
-        int a = offset;
-        while (a > 0 && IsWordChar(text[a - 1])) a--;
-        int b = offset;
-        while (b < text.Length && IsWordChar(text[b])) b++;
-        return (a, b);
-    }
-
-    /// <summary>该位置所在整词是不是块括号：BEGIN/CASE → 1，END → -1，其余 → 0。</summary>
-    private static int SqlWordKind(string text, int pos)
-    {
-        (int a, int b) = WordBoundsAt(text, pos);
-        if (b <= a) return 0;
-        ReadOnlySpan<char> w = text.AsSpan(a, b - a);
-        if (w.SequenceEqual("BEGIN") || w.SequenceEqual("CASE")) return 1;
-        if (w.SequenceEqual("END")) return -1;
-        return 0;
-    }
-
-    private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
 }

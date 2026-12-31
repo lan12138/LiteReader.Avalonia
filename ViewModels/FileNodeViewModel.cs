@@ -99,11 +99,16 @@ public sealed partial class FileNodeViewModel : ObservableObject
     {
     }
 
+    internal static string DisplayNameOf(string path)
+    {
+        string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+        return name.Length == 0 ? path : name;
+    }
+
     private FileNodeViewModel(string path, bool isDirectory, int depth, NodeBudget budget)
     {
         FullPath = path;
-        Name = Path.GetFileName(path);
-        if (string.IsNullOrEmpty(Name)) Name = path;   // 根目录（"/" 或 "C:\"）
+        Name = DisplayNameOf(path);
         IsDirectory = isDirectory;
         Kind = isDirectory ? FileNodeKind.Folder : Classify(path);
         _depth = depth;
