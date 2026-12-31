@@ -2,9 +2,11 @@
 
 LiteReader 是一款轻量的代码和 Markdown 编辑器。可以在 Windows、Linux 桌面上打开本机文件，也可以在飞牛 fnOS 的浏览器窗口里编辑 NAS 文件。两端都支持多标签、查找和双列差异对比。
 
-[桌面使用指南](docs/DESKTOP.md) · [Linux 与飞牛](docs/LINUX-FNOS.md) · [构建与自检](docs/BUILDING.md) · [项目架构](docs/ARCHITECTURE.md)
+[下载桌面版](https://github.com/lan12138/LiteReader.Avalonia/releases/latest) · [桌面使用指南](docs/DESKTOP.md) · [Linux 与飞牛](docs/LINUX-FNOS.md) · [构建与自检](docs/BUILDING.md) · [项目架构](docs/ARCHITECTURE.md)
 
 ## 选择版本
+
+在 [GitHub Releases](https://github.com/lan12138/LiteReader.Avalonia/releases) 的 **Assets** 中，Windows 选择 `LiteReader-win-x64-*.zip`，Linux 选择 `.deb` 或 `.tar.gz`。下载同一版本的 `SHA256SUMS` 核对文件。飞牛测试包需要按[打包指南](docs/LINUX-FNOS.md#构建)自行构建。
 
 | 使用环境 | 安装或启动方式 | 适合的场景 |
 | --- | --- | --- |
@@ -71,6 +73,10 @@ dotnet run -c Release -- docs/examples/before.sql docs/examples/after.sql
 - [项目架构](docs/ARCHITECTURE.md) 介绍启动流程、文档模型、查找与对比算法以及飞牛文件权限边界。
 - [反馈问题](https://github.com/lan12138/LiteReader.Avalonia/issues) 时，请附上系统、版本或提交号、复现步骤、预期和实际结果。涉及文件时请使用去除个人信息的最小样本。
 
-作者 · lanjue12138　创建于 2026-09-18　文档更新于 2026-12-31
+## 许可
 
-仓库目前未附单独的许可文件。
+LiteReader 的原创代码和文档采用 [MIT + No Capture License 1.1（MITNC-1.1）](LICENSE)，标识为 `LicenseRef-MITNC-1.1`。这是一份源码可用许可。符合条款的用户可以使用、修改、分发和销售本软件。第 2 条对特定主体和用途设有限制，涉及 AI 训练、数据挖掘或再分发时请先阅读完整条款。
+
+分发软件副本或实质性部分时，请保留版权声明、完整许可、许可标识及相关署名。依赖库和字体沿用[各自的许可](THIRD-PARTY-NOTICES.txt)。发布包中也附有这些声明。
+
+作者 · lanjue12138　创建于 2026-09-18　文档更新于 2026-12-31

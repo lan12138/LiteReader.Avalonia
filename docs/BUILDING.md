@@ -45,6 +45,22 @@ dotnet run -c Release --no-build -- --selftest README.md --software-render --sel
 
 自检会打开测试窗口，检查主题、查找、关闭确认、Markdown 模式切换、差异对比等交互，并将截图写到指定目录。成功时退出码为 0。自检不会注册系统文件关联。截图和日志可能含本机路径，反馈问题前请先检查内容。
 
+## 校验发布包
+
+从 [Releases](https://github.com/lan12138/LiteReader.Avalonia/releases) 下载桌面安装包和同一版本的 `SHA256SUMS`，放在同一个目录。下面以 1.2.0 为例。
+
+Windows 用户可在 PowerShell 执行以下命令，将输出的 SHA-256 与清单中同名文件的值核对。大小写不影响比较。
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\LiteReader-win-x64-1.2.0.zip
+```
+
+Linux 用户可只校验已下载的文件。命令应至少显示一个匹配文件并返回成功。
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
 ## Windows x64 原生发布
 
 安装包含 x64 C++ 工具链的 Visual Studio 或 Build Tools 和 Windows SDK。使用能找到 `cl.exe`、`link.exe` 及 SDK 库的 **x64 开发者 PowerShell**，在干净的输出目录执行以下命令。
@@ -55,14 +71,19 @@ dotnet publish .\LiteReader.Avalonia.csproj -c Release -r win-x64 `
   --artifacts-path .\obj\aot-build -o .\dist-win-x64
 ```
 
-发布目录内的四个运行文件需要放在一起。
+保留四个运行文件及同目录的许可声明，按以下结构压缩发布目录。
 
 ```text
 dist-win-x64/
 ├── LiteReader.exe
 ├── av_libglesv2.dll
 ├── libHarfBuzzSharp.dll
-└── libSkiaSharp.dll
+├── libSkiaSharp.dll
+├── LICENSE
+├── THIRD-PARTY-NOTICES.txt
+└── notices/
+    ├── dotnet.txt
+    └── skiasharp.txt
 ```
 
 `.pdb` 可单独留作调试。运行时使用发布目录中的程序，编译中间目录可能缺少原生库。Native AOT 要求启用裁剪，请勿为它设置 `PublishTrimmed=false`。若链接阶段提示缺少 `advapi32.lib`，检查 Windows SDK 的 x64 库和开发者终端中的 `LIB`。
@@ -70,6 +91,10 @@ dist-win-x64/
 ## Linux x64 与飞牛
 
 在 Windows 上可用 PowerShell 7.3+ 和 WSL 交叉发布。桌面版使用 `Packaging/build.ps1`，飞牛包使用 `FnOS/build.ps1`。二者采用独立的自包含发布目录，飞牛包额外包含网关、网页和离线依赖。工具要求、在 Linux 上直接构建的命令以及 FPK 隔离测试见 [Linux 与飞牛指南](LINUX-FNOS.md)。
+
+## 随包许可
+
+发布时保留 [MITNC-1.1 全文](../LICENSE)、[第三方声明](../THIRD-PARTY-NOTICES.txt) 和 `notices/`。构建时会从还原的运行时和图形库中复制补充声明。升级依赖时，请同步核对第三方声明和字体许可。飞牛版还会从前端依赖生成网页许可清单。
 
 ## 启动排障
 

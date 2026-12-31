@@ -47,3 +47,5 @@ selftest/chrome/*.txt text eol=lf
 FnOS/package/cmd/*    text eol=lf
 FnOS/package/manifest text eol=lf
 FnOS/*.sh             text eol=lf
+LICENSE               text eol=lf
+THIRD-PARTY-NOTICES.txt text eol=lf

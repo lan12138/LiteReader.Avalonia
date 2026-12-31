@@ -45,6 +45,9 @@ try {
     if ($LASTEXITCODE) { throw '打包脚本失败' }
     Copy-Item -LiteralPath app.css,index.html -Destination $www
     $licenses = [Text.StringBuilder]::new()
+    $null = $licenses.AppendLine([IO.File]::ReadAllText("$server/LICENSE")).AppendLine()
+    $null = $licenses.AppendLine([IO.File]::ReadAllText("$server/THIRD-PARTY-NOTICES.txt")).AppendLine()
+    $null = $licenses.AppendLine("Web client dependencies").AppendLine()
     foreach ($pkg in (Get-Content package-lock.json -Raw | ConvertFrom-Json -AsHashtable).packages.Keys) {
         if (!$pkg -or $pkg -match 'esbuild') { continue }
         if ($pkg -eq 'node_modules/@trimjs/web-app') {

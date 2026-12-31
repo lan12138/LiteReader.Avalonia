@@ -1,5 +1,5 @@
 appname               = litereader
-version               = 1.1.1
+version               = 1.2.0
 display_name          = LiteReader
 desc                  = 在飞牛桌面阅读和编辑文本、代码与日志。支持授权目录、文件打开方式、双列对比差异和原编码保存。可保留账号私有文档，每个文件上限 8 MiB。
 platform              = x86

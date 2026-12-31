@@ -79,8 +79,15 @@ def verify(package, root):
         request("/api/files", expected=403, api_header=False)
         request("/api/save", "other.txt", b"text", expected=403, site="cross-site")
         assert b"LiteReader" in request("")
-        for asset in ("/app.js", "/app.css", "/icon.png", "/licenses.txt", "/callback.html"):
+        for asset in ("/app.js", "/app.css", "/icon.png", "/callback.html"):
             assert len(request(asset)) > 100
+        license_text = (app / "server/LICENSE").read_bytes()
+        assert b"SPDX-License-Identifier: LicenseRef-MITNC-1.1" in license_text
+        notices = request("/licenses.txt")
+        assert notices.startswith(license_text) and b"@codemirror/view" in notices
+        assert (app / "server/THIRD-PARTY-NOTICES.txt").read_bytes() in notices
+        for name in ("dotnet", "aspnetcore", "skiasharp"):
+            assert (app / f"server/notices/{name}.txt").stat().st_size > 100
         assert request("/api/files")["files"] == []
         print("PASS  FPK executable modes, startup, editor self-check, session guard and assets")
         for invalid in ("../note", "/tmp/file.txt", "/vol1", "/vol1/1000/../note", "/vol1/1000/.hidden",

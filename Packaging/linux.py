@@ -44,7 +44,8 @@ def desktop_version(source):
         raise ValueError("需要 linux-x64 发布目录")
     if (source / "Microsoft.AspNetCore.dll").exists():
         raise ValueError("请指定独立的桌面发布目录，不要使用飞牛服务目录")
-    for name in ("LiteReader", "LiteReader.dll", "libcoreclr.so", "libSkiaSharp.so", "libHarfBuzzSharp.so"):
+    for name in ("LiteReader", "LiteReader.dll", "libcoreclr.so", "libSkiaSharp.so", "libHarfBuzzSharp.so",
+                 "LICENSE", "THIRD-PARTY-NOTICES.txt", "notices/dotnet.txt", "notices/skiasharp.txt"):
         if not (source / name).is_file():
             raise FileNotFoundError(name)
     version, = [key.split("/")[1] for key in deps["libraries"] if key.startswith("LiteReader/")]
@@ -60,8 +61,11 @@ def build(source, output):
         root = Path(tmp) / "deb"
         app = root / "opt/litereader"
         shutil.copytree(source, app, ignore=shutil.ignore_patterns("*.pdb"))
-        for directory in ["DEBIAN", "usr/bin", "usr/share/applications", "usr/share/icons/hicolor/256x256/apps"]:
+        for directory in ["DEBIAN", "usr/bin", "usr/share/applications", "usr/share/icons/hicolor/256x256/apps",
+                          "usr/share/doc/litereader"]:
             (root / directory).mkdir(parents=True)
+        (root / "usr/share/doc/litereader/copyright").write_bytes(
+            (app / "LICENSE").read_bytes() + b"\n" + (app / "THIRD-PARTY-NOTICES.txt").read_bytes())
         (root / "usr/bin/litereader").symlink_to("/opt/litereader/LiteReader")
         (root / "usr/share/applications/lite-reader.desktop").write_text(DESKTOP, encoding="utf-8")
         shutil.copyfile(SRC / "Assets/icon.png", root / "usr/share/icons/hicolor/256x256/apps/lite-reader.png")

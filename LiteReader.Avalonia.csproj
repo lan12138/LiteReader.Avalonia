@@ -42,7 +42,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>LiteReader</AssemblyName>
-    <Version>1.1.1</Version>
+    <Version>1.2.0</Version>
+    <Copyright>Copyright (c) 2026 lanjue12138</Copyright>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <RootNamespace>LiteReader</RootNamespace>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
 
@@ -81,7 +83,22 @@
                          ② Linux 的 XDG 图标目录（.desktop 的 Icon= 只认名字或真实文件路径） -->
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
+    <None Update="LICENSE;THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath=""
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
+
+  <!-- 随实际解析的运行时和图形库分发各自的补充声明，避免固定本机 NuGet 路径或版本。 -->
+  <Target Name="IncludeThirdPartyNotices" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="@(ResolvedRuntimePack->WithMetadataValue('FrameworkName', 'Microsoft.NETCore.App')->'%(PackageDirectory)/THIRD-PARTY-NOTICES.TXT')"
+                             RelativePath="notices/dotnet.txt" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+      <ResolvedFileToPublish Condition="'$(EnableFnOS)' == 'true'"
+                             Include="@(ResolvedRuntimePack->WithMetadataValue('FrameworkName', 'Microsoft.AspNetCore.App')->'%(PackageDirectory)/THIRD-PARTY-NOTICES.TXT')"
+                             RelativePath="notices/aspnetcore.txt" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+      <ResolvedFileToPublish Include="@(RuntimeCopyLocalItems->WithMetadataValue('NuGetPackageId', 'SkiaSharp')->'%(RootDir)%(Directory)../../THIRD-PARTY-NOTICES.txt')"
+                             RelativePath="notices/skiasharp.txt" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="11.3.22" />
