@@ -79,6 +79,7 @@ public sealed partial class MarkdownSurface : Control
     private MarkdownBuffer? _buffer;
     private DocumentModel? _observed;
     private bool _dirty = true, _reveal, _settingSelection, _attached;
+    private double? _pendingOffset;
     private double _left, _right, _width, _size;
     private readonly DispatcherTimer _blink = new() { Interval = TimeSpan.FromMilliseconds(530) };
     private readonly InputClient _ime;
@@ -125,8 +126,11 @@ public sealed partial class MarkdownSurface : Control
             Observe();
         else if (change.Property == CaretOffsetProperty && !_settingSelection && IsVisible && _buffer != null)
             _reveal = true;
-        else if (change.Property == PreviewOffsetProperty && IsFocused)
-            _ime?.Moved();
+        else if (change.Property == PreviewOffsetProperty)
+        {
+            _pendingOffset = null;
+            if (IsFocused) _ime?.Moved();
+        }
         else if (change.Property == BoundsProperty)
             InvalidateVisual();
     }
@@ -137,6 +141,7 @@ public sealed partial class MarkdownSurface : Control
         _observed = _attached && IsVisible ? Document : null;
         if (_observed != null) _observed.Changed += OnDocumentChanged;
         _buffer = null;
+        _pendingOffset = null;
         _reveal = false;
         _preedit = null;
         ClearImages();
@@ -146,12 +151,14 @@ public sealed partial class MarkdownSurface : Control
     private void OnDocumentChanged()
     {
         if (ReferenceEquals(Document?.Text, _buffer?.Raw)) return;
+        _pendingOffset = null;
         _dirty = true;
         InvalidateVisual();
     }
 
     private void ResetStyle()
     {
+        _pendingOffset = null;
         foreach (var b in _boxes) b.Layout?.Dispose();
         _boxes.Clear();
         _rows.Clear();
@@ -304,7 +311,6 @@ public sealed partial class MarkdownSurface : Control
         foreach (var b in old) b.Layout?.Dispose();
         TotalHeight = y + 56;
         _dirty = false;
-        Scroll(PreviewOffset);
         return buffer;
     }
 
@@ -372,13 +378,41 @@ public sealed partial class MarkdownSurface : Control
     private Point Origin(Box b)
     {
         var row = _rows[b.RowIndex];
-        return new Point(b.X, row.Y + row.Top - PreviewOffset +
+        return new Point(b.X, row.Y + row.Top - ViewOffset +
             (b.Field.Block is ImageBlock ? Math.Max(0, b.Height - (b.Layout?.Height ?? 0)) : 0));
+    }
+
+    private double ClampOffset(double value) => Math.Clamp(value, 0, Math.Max(0, TotalHeight - Bounds.Height));
+
+    // PreviewOffset 是双向绑定的 AffectsRender 属性。绘制和命中使用同一份可见坐标，
+    // 只有输入事件或本帧结束后的回调可以回写标签。图片未就绪时保留原来的阅读位置。
+    private double ViewOffset => ClampOffset(_pendingOffset ?? PreviewOffset);
+
+    private void QueueScroll(double value)
+    {
+        double target = ClampOffset(value);
+        if (Math.Abs(target - PreviewOffset) <= .01)
+        {
+            _pendingOffset = null;
+            return;
+        }
+        bool posted = _pendingOffset.HasValue;
+        _pendingOffset = target;
+        if (posted) return;
+        var buffer = _buffer;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_buffer != buffer || _pendingOffset is not { } offset) return;
+            _pendingOffset = null;
+            if (_attached && IsVisible && !_dirty && Document == _observed)
+                Scroll(offset);
+        });
     }
 
     private void Scroll(double value)
     {
-        double target = Math.Clamp(value, 0, Math.Max(0, TotalHeight - Bounds.Height));
+        _pendingOffset = null;
+        double target = ClampOffset(value);
         if (Math.Abs(target - PreviewOffset) > .01) PreviewOffset = target;
     }
 

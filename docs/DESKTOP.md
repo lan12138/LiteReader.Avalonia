@@ -71,7 +71,11 @@ litereader docs/examples/before.sql docs/examples/after.sql
 
 ## 主题与设置
 
-在「视图 → 主题」切换 One Dark Pro、One Light、VS Code Dark、IntelliJ IDEA 和极致黑 AMOLED。Windows 11 可同步标题栏和外边框颜色。Windows 10 支持程度取决于系统版本。
+在「视图 → 主题」切换配色。主窗口、对比窗口和对话框共用当前主题的图标，更换主题后立即生效。Windows 11 可同步标题栏和外边框颜色。Windows 10 支持程度取决于系统版本。
+
+| One Dark Pro | One Light | VS Code Dark | IntelliJ IDEA | 极致黑 AMOLED |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="../Assets/icon-one-dark.png" width="48" alt="深灰与天蓝"> | <img src="../Assets/icon-one-light.png" width="48" alt="浅底与深蓝"> | <img src="../Assets/icon-vscode.png" width="48" alt="蓝色"> | <img src="../Assets/icon-idea.png" width="48" alt="紫色与暖橙"> | <img src="../Assets/icon-amoled.png" width="48" alt="纯黑与薄荷绿"> |
 
 ![One Light 主题下的完整桌面窗口](screenshots/window-one-light.png)
 
@@ -85,7 +89,9 @@ litereader docs/examples/before.sql docs/examples/after.sql
 
 ## 系统文件关联
 
-Windows 上在「工具 → 注册为『打开方式』」添加当前用户的候选应用。默认应用由用户在系统设置里另行选择。
+Windows 上在「工具 → 注册为『打开方式』」添加当前用户的候选应用。若解压到了新目录，请在新版里再注册一次，让资源管理器指向新的 `LiteReader.exe`。这会更新同名程序的启动路径和图标，保留已有的默认应用选择。
+
+资源管理器和「打开方式」使用 EXE 中的通用 `LR` 图标，按显示缩放比例选择合适的尺寸。切换编辑器主题时不会修改文件关联。若某个文件夹仍显示旧图标，刷新或重新打开该窗口。
 
 Linux 上同一操作会写入 `lite-reader.desktop`，并尝试运行 `xdg-mime default`，这可能改变多个文本类型的默认应用。若只希望试用，可用命令行传入文件路径。执行注册前可用 `xdg-mime query default text/plain` 记录原有桌面文件名。要恢复某个类型，请在桌面的默认应用设置中选回原程序，或把下面的文件名和 MIME 类型换成原值。
 

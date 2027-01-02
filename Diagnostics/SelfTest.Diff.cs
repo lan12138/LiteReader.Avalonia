@@ -106,6 +106,8 @@ public static partial class SelfTest
                 {
                     for (int i = 0; i < 40 && modal.Comparison == null; i++) await PumpAsync();
                     await PumpAsync();
+                    failures += Check("双列窗口与主窗口共用当前主题图标",
+                        modal.Icon != null && ReferenceEquals(modal.Icon, window.Icon));
                     failures += Check("双列窗口对比的是两个标签的当前快照",
                         modal.Comparison is { } result && result.Right[^1] == "// 尚未保存" &&
                         result.Left[2].Contains("return name.Trim()") && result.Changes.Count == 3);

@@ -21,16 +21,16 @@ public sealed partial class MarkdownSurface
             _reveal = false;
             RevealCaret();
         }
-        Scroll(PreviewOffset);
-        int first = RowAt(PreviewOffset);
-        MeasureVisible(first, RowAt(PreviewOffset + 1.5 * Bounds.Height) + 1);
+        int first = RowAt(ViewOffset);
+        MeasureVisible(first, RowAt(ViewOffset + 1.5 * Bounds.Height) + 1);
+        first = RowAt(ViewOffset);
         int start = buffer.ToSource(Math.Min(CaretOffset, AnchorOffset));
         int end = buffer.ToSource(Math.Max(CaretOffset, AnchorOffset));
         int current = buffer.IndexAt(buffer.ToSource(CaretOffset));
         for (int r = first; r < _rows.Count; r++)
         {
             Row row = _rows[r];
-            double y = row.Y - PreviewOffset;
+            double y = row.Y - ViewOffset;
             if (y > Bounds.Height) break;
             if (_boxes[row.First].Layout == null) MeasureVisible(r, r + 1);
             var field = _boxes[row.First].Field;
@@ -92,11 +92,12 @@ public sealed partial class MarkdownSurface
         if (TotalHeight > h && h > 0)
         {
             double x = Bounds.Width - OverviewWidth;
-            double top = PreviewOffset * (h - ThumbHeight) / (TotalHeight - h);
+            double top = ViewOffset * (h - ThumbHeight) / (TotalHeight - h);
             context.FillRectangle(Brush("EditorOverviewBackground"), new Rect(x, 0, OverviewWidth, h));
             context.DrawRectangle(Brush("EditorOverviewThumb"), null,
                 new Rect(x + 2, top + 2, OverviewWidth - 4, Math.Max(1, ThumbHeight - 4)), 3, 3);
         }
+        if (_imagesPending == 0) QueueScroll(ViewOffset);
     }
 
     private static void Highlight(DrawingContext context, TextLayout layout, Point origin,
@@ -115,8 +116,8 @@ public sealed partial class MarkdownSurface
         new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(UiFont),
             fontSize, Brush(key));
 
-    private Rect TaskRect(Row row) => new(row.Indent - ListStep, row.Y - PreviewOffset + row.Top + _size * .36, _size, _size);
-    private Rect CopyRect(Row row) => new(_right - 56, row.Y - PreviewOffset + 3, 56, 26);
+    private Rect TaskRect(Row row) => new(row.Indent - ListStep, row.Y - ViewOffset + row.Top + _size * .36, _size, _size);
+    private Rect CopyRect(Row row) => new(_right - 56, row.Y - ViewOffset + 3, 56, 26);
 
     private void DrawRow(DrawingContext ctx, MarkdownField f, Row row, double y)
     {
@@ -191,14 +192,16 @@ public sealed partial class MarkdownSurface
 
     private void RevealCaret()
     {
+        // 首段是图片时，文字插入点位于图片下方；回到文档开头应先看到图片顶部。
+        if (CaretOffset == 0) { QueueScroll(0); return; }
         var rect = CaretRect();
-        if (rect.Y < 8) Scroll(PreviewOffset + rect.Y - 18);
-        else if (rect.Bottom > Bounds.Height - 12) Scroll(PreviewOffset + rect.Bottom - Bounds.Height + 24);
+        if (rect.Y < 8) QueueScroll(ViewOffset + rect.Y - 18);
+        else if (rect.Bottom > Bounds.Height - 12) QueueScroll(ViewOffset + rect.Bottom - Bounds.Height + 24);
     }
 
     private (Box Box, int Index) Hit(Point point)
     {
-        int r = RowAt(point.Y + PreviewOffset);
+        int r = RowAt(point.Y + ViewOffset);
         var row = _rows[r];
         if (_boxes[row.First].Layout == null) MeasureVisible(r, r + 1);
         int i = row.First;

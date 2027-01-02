@@ -332,7 +332,7 @@ public sealed partial class MarkdownSurface
                 {
                     int row = _boxes[index].RowIndex + (up ? -1 : 1);
                     if ((uint)row < _rows.Count)
-                        hit = Hit(new Point(x, (up ? _rows[row].End - _rows[row].Bottom - 2 : _rows[row].Y + _rows[row].Top + 2) - PreviewOffset));
+                        hit = Hit(new Point(x, (up ? _rows[row].End - _rows[row].Bottom - 2 : _rows[row].Y + _rows[row].Top + 2) - ViewOffset));
                 }
                 Move(m.ToRaw(hit.Box.Field.Source(hit.Index)), shift);
                 _desiredX = x;
@@ -348,7 +348,7 @@ public sealed partial class MarkdownSurface
         base.OnPointerWheelChanged(e);
         if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0)
             Services.EditorSettings.FontSize += Math.Sign(e.Delta.Y);
-        else Scroll(PreviewOffset - e.Delta.Y * 72);
+        else Scroll(ViewOffset - e.Delta.Y * 72);
         e.Handled = true;
     }
 
@@ -440,7 +440,7 @@ public sealed partial class MarkdownSurface
         if (_overviewDragging) DragOverview(p.Y);
         else if (_selecting && EnsureLayout() is { } m)
         {
-            if (p.Y < 0 || p.Y > Bounds.Height) Scroll(PreviewOffset + Math.Clamp(p.Y, -35, 0) + Math.Clamp(p.Y - Bounds.Height, 0, 35));
+            if (p.Y < 0 || p.Y > Bounds.Height) Scroll(ViewOffset + Math.Clamp(p.Y, -35, 0) + Math.Clamp(p.Y - Bounds.Height, 0, 35));
             var hit = Hit(p);
             Move(m.ToRaw(hit.Box.Field.Source(hit.Index)), true, false);
         }

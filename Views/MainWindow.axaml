@@ -8,7 +8,6 @@
         Title="LiteReader"
         Width="1280" Height="820"
         MinWidth="760" MinHeight="480"
-        Icon="/Assets/icon.png"
         Background="{DynamicResource EditorBackground}">
 
   <Window.KeyBindings>

@@ -47,12 +47,12 @@ dotnet run -c Release --no-build -- --selftest README.md --software-render --sel
 
 ## 校验发布包
 
-从 [Releases](https://github.com/lan12138/LiteReader.Avalonia/releases) 下载桌面安装包和同一版本的 `SHA256SUMS`，放在同一个目录。下面以 1.2.0 为例。
+从 [Releases](https://github.com/lan12138/LiteReader.Avalonia/releases) 下载桌面安装包和同一版本的 `SHA256SUMS`，放在同一个目录。下面以 1.2.1 为例。
 
 Windows 用户可在 PowerShell 执行以下命令，将输出的 SHA-256 与清单中同名文件的值核对。大小写不影响比较。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\LiteReader-win-x64-1.2.0.zip
+Get-FileHash -Algorithm SHA256 .\LiteReader-win-x64-1.2.1.zip
 ```
 
 Linux 用户可只校验已下载的文件。命令应至少显示一个匹配文件并返回成功。
@@ -87,6 +87,17 @@ dist-win-x64/
 ```
 
 `.pdb` 可单独留作调试。运行时使用发布目录中的程序，编译中间目录可能缺少原生库。Native AOT 要求启用裁剪，请勿为它设置 `PublishTrimmed=false`。若链接阶段提示缺少 `advapi32.lib`，检查 Windows SDK 的 x64 库和开发者终端中的 `LIB`。
+
+### Windows 图标检查
+
+项目已附打包所需的图标。修改 [LR 轮廓或主题配色](../Packaging/Icons.cs) 后，在项目目录用 .NET 10 或更高版本执行第一条命令，再重新发布。第二条命令在 Windows PowerShell 7 中检查[最终 EXE 的图标](../Packaging/verify-icons.ps1)，无需注册应用。
+
+```powershell
+dotnet run --file Packaging/Icons.cs -- Assets
+./Packaging/verify-icons.ps1 -Exe ./dist-win-x64/LiteReader.exe
+```
+
+检查覆盖 16 至 256 像素的 17 个独立尺寸，以及透明边距、字母的可见度和不透明度。桌面界面自检还会逐个切换主题，核对主窗口和对比窗口的图标。
 
 ## Linux x64 与飞牛
 

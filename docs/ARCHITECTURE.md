@@ -44,6 +44,10 @@
 
 [保存和关闭命令](../ViewModels/MainWindowViewModel.Saving.cs) 共享确认流程。批量关闭先确认全部目标，再移除标签。等待用户选择时若文档发生变化，会中止关闭。写盘前保留原编码与 BOM，Markdown 额外记录文件的原始换行格式。桌面保存与飞牛私有文档使用同目录临时文件替换，授权目录的原件另有写回流程。
 
+预览滚动位置保存在各标签的 `MarkdownPreviewOffset` 中。绘制和鼠标命中共用当前可显示的偏移，绘制完成后再把必要的调整写回标签。返回含图文档时，等待本地图片解码完成后再收回越界偏移。切换文档时丢弃旧文档的待处理滚动和图片结果。
+
+[ThemeService](../Services/ThemeService.cs) 将窗口图标作为动态资源提供给所有窗口。Windows 外壳从 EXE 中读取多尺寸 ICO，Linux 和飞牛使用通用 PNG。它们由[同一份轮廓](../Packaging/Icons.cs)生成。
+
 ## 差异对比
 
 | 环节 | 桌面 | 飞牛网页 |
@@ -72,6 +76,7 @@
 | --- | --- |
 | 编辑、索引、保存和查找 | [EditFuzz](../Diagnostics/EditFuzz.cs)、[编辑自检](../Diagnostics/SelfTest.Editing.cs)、[查找自检](../Diagnostics/SelfTest.Search.cs) |
 | Markdown 解析与界面 | [MarkdownChecks](../Diagnostics/MarkdownChecks.cs)、[Markdown 界面自检](../Diagnostics/SelfTest.Markdown.cs) |
+| 主题图标和 Windows 资源 | [窗口自检](../Diagnostics/SelfTest.cs)、[EXE 图标检查](BUILDING.md#windows-图标检查) |
 | 对比视图与菜单 | [差异自检](../Diagnostics/SelfTest.Diff.cs) 和[两份 SQL 示例](../README.md#对比两份代码) |
 | 飞牛包、权限与保存 | [安装包验证](../FnOS/verify.py)、[隔离授权验证](../FnOS/verify_permissions.sh) |
 

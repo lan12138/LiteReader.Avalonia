@@ -49,6 +49,8 @@ public static partial class SelfTest
             """;
         string temp = Directory.CreateTempSubdirectory("LiteReader-MD-").FullName;
         string path = Path.Combine(temp, "Markdown 示例.md");
+        string target = Path.Combine(temp, "DESKTOP.md");
+        string image = Path.Combine(temp, "preview.png");
         File.WriteAllText(path, sample);
         vm.OpenFile(path);
         await PumpAsync();
@@ -172,11 +174,75 @@ public static partial class SelfTest
                 failures += Check("切换标签保持 Markdown 位置", Active() is { } restored
                     && Math.Abs(restored.PreviewOffset - saved) < 1 && restored.CaretOffset == tab.CaretOffset);
             }
+
+            // README 的图片异步解码。关闭链接打开的标签时，第一帧的文档比原来短。
+            File.WriteAllText(target, "# 桌面使用指南\n\n另一份文档");
+            using (var input = Avalonia.Platform.AssetLoader.Open(new Uri(Services.FileAssociation.IconAssetUri)))
+            using (var output = File.Create(image)) input.CopyTo(output);
+            const int pictures = 12;
+            double line = Math.Ceiling((Services.EditorSettings.FontSize + 2) * 1.74) + 11;
+            int tail = (int)Math.Ceiling(Active()!.Bounds.Height / line) + 2;
+            string home = string.Concat(Enumerable.Repeat("![截图](preview.png)\n\n", pictures))
+                + "[桌面使用指南](DESKTOP.md)\n\n" + string.Concat(Enumerable.Repeat("正文\n\n", tail));
+            tab.MarkdownPreviewOffset = 0;
+            doc.SetText(home, dirty: false);
+            Active()!.Select(0, 0);
+            for (int i = 0; i < 30; i++)
+            {
+                await PumpAsync();
+                if (Active()?.TotalHeight >= pictures * 256 + tail * line) break;
+            }
+            var sourceView = Active()!;
+            sourceView.ScrollToBlock(pictures);
+            await PumpAsync();
+            double position = sourceView.PreviewOffset;
+            int caret = sourceView.CaretOffset;
+            failures += Check("含图原文滚动至相对链接", position > pictures * 250
+                && doc.LineIndexOf(caret) == pictures * 2);
+            sourceView.Click(new Point(left + 6, 25), KeyModifiers.Control, 1);
+            await PumpAsync();
+            var linked = vm.SelectedTab;
+            var close = window.GetVisualDescendants().OfType<Button>().FirstOrDefault(b =>
+                b.DataContext == linked && b.Content is "✕" && b.Command == linked?.CloseCommand);
+            failures += Check("点击 Markdown 相对链接在新标签打开文件", linked?.Document.FilePath == target
+                && close?.Command != null && Active()?.ParsedDocument != null);
+            if (linked != null && linked != tab && close?.Command is { } closeCommand)
+            {
+                closeCommand.Execute(close.CommandParameter);
+                for (int i = 0; i < 30; i++)
+                {
+                    await PumpAsync();
+                    if (Active()?.TotalHeight >= pictures * 256 + tail * line) break;
+                }
+                failures += Check("点标签 ✕ 返回含图原文，滚动位置和光标不丢失", !vm.Tabs.Contains(linked)
+                    && vm.SelectedTab == tab && Active() is { } returned && returned.Document == doc
+                    && Math.Abs(returned.PreviewOffset - position) < 1 && tab.CaretOffset == caret);
+
+                // 光标滚动和文档缩短也曾从 Render 同步改写双向绑定的偏移。
+                Active()!.HandleKey(Key.Home, KeyModifiers.Control);
+                await PumpAsync();
+                failures += Check("返回原文后 Ctrl+Home 滚到首屏", tab.CaretOffset == 0 && tab.MarkdownPreviewOffset == 0);
+                Active()!.HandleKey(Key.End, KeyModifiers.Control);
+                await PumpAsync();
+                failures += Check("返回原文后 Ctrl+End 滚到末屏", tab.CaretOffset == home.Length
+                    && tab.MarkdownPreviewOffset >= position);
+                doc.SetText("![缺图](missing.png)\n\n正文", dirty: false);
+                Active()!.Select(0, 0, reveal: false);
+                for (int i = 0; i < 30 && tab.MarkdownPreviewOffset > 0; i++) await PumpAsync();
+                failures += Check("长文变短且图片无法加载时安全收回滚动位置", tab.MarkdownPreviewOffset == 0
+                    && Active()?.Document == doc);
+            }
+            else if (linked != null && linked != tab)
+            {
+                await vm.CloseTabCommand.ExecuteAsync(linked);
+            }
         }
         finally
         {
             tab.Document.SetText("", dirty: false);
             LeaveTempTab(vm, tab, original);
+            File.Delete(image);
+            File.Delete(target);
             File.Delete(path);
             Directory.Delete(temp);
             await PumpAsync();

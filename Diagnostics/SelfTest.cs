@@ -1099,7 +1099,24 @@ public static partial class SelfTest
         int failures = 0;
 
         WindowIcon? icon = window.Icon;
-        failures += Check("窗口图标已从资源加载（XAML 的 /Assets/icon.png 解析成功）", icon is not null);
+        failures += Check("窗口图标已从主题资源加载", icon is not null);
+        if (ThemeService.Current is { } themes)
+        {
+            var name = themes.CurrentName;
+            var variants = new HashSet<string>();
+            foreach (var theme in ThemeService.Catalog)
+            {
+                themes.Apply(theme.Name);
+                using var output = new MemoryStream();
+                window.Icon?.Save(output);
+                failures += Check($"{theme.Name}：主题图标随窗口切换",
+                    window.Icon != null && window.TryFindResource("LiteReaderWindowIcon", out var current)
+                    && ReferenceEquals(current, window.Icon) && output.Length > 0
+                    && variants.Add(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(output.ToArray()))));
+            }
+            themes.Apply(name);
+            failures += Check("恢复原主题复用窗口图标", icon != null && ReferenceEquals(window.Icon, icon));
+        }
 
         int w = 0, h = 0;
         if (icon is not null)
@@ -2167,6 +2184,8 @@ public static partial class SelfTest
         const string exe = @"C:\Program Files\LiteReader\LiteReader.exe";
         failures += Check("Windows 命令行：exe 与 %1 都加引号（否则带空格的路径会被拆成两个参数）",
             FileAssociation.WindowsOpenCommand(exe) == $"\"{exe}\" \"%1\"");
+        failures += Check("Windows 图标取自带空格路径的 EXE 首组资源",
+            FileAssociation.WindowsDefaultIcon(exe) == $"\"{exe}\",0");
         failures += Check("Windows 注册项写在 HKCU\\Software\\Classes 下（不是 HKCR → 不需要管理员）",
             FileAssociation.WindowsAppKey.StartsWith(@"Software\Classes\", StringComparison.Ordinal));
         failures += Check("每个扩展名都有对应的 OpenWithList 键路径",

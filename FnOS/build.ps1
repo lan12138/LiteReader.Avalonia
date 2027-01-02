@@ -69,15 +69,6 @@ Add-Type -AssemblyName System.Drawing
 $png = (Resolve-Path "$PSScriptRoot/../Assets/icon.png").Path
 $large = [Drawing.Bitmap]::FromFile($png)
 try {
-    # 源图的白色字母使用了透明通道，在暗色桌面上需恢复为不透明白色。
-    for ($y=0; $y -lt $large.Height; $y++) {
-        for ($x=0; $x -lt $large.Width; $x++) {
-            $pixel = $large.GetPixel($x,$y)
-            if ($pixel.A -eq 0 -and $pixel.R -eq 255 -and $pixel.G -eq 255 -and $pixel.B -eq 255) {
-                $large.SetPixel($x,$y,[Drawing.Color]::White)
-            }
-        }
-    }
     $large.Save("$icons/icon_256.png", [Drawing.Imaging.ImageFormat]::Png)
     Copy-Item -LiteralPath "$icons/icon_256.png" -Destination "$www/icon.png"
     Copy-Item -LiteralPath "$icons/icon_256.png" -Destination "$root/ICON_256.PNG"

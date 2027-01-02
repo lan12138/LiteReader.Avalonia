@@ -42,7 +42,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>LiteReader</AssemblyName>
-    <Version>1.2.0</Version>
+    <Version>1.2.1</Version>
     <Copyright>Copyright (c) 2026 lanjue12138</Copyright>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <RootNamespace>LiteReader</RootNamespace>
@@ -69,20 +69,14 @@
          代价：DateTime.Now 在 invariant 模式下取 UTC（日志时间会差 8 小时，只影响日志）。 -->
     <InvariantGlobalization>true</InvariantGlobalization>
 
-    <!-- Windows：把 .ico 嵌进 exe 的 PE 资源段 ——
-         资源管理器、任务栏、Alt+Tab 用的都是它，而不是运行时的 Window.Icon。
-         非 Windows 构建会忽略这一项，不影响交叉发布。 -->
+    <!-- Windows 资源管理器和“打开方式”从 EXE 读取多尺寸图标，窗口使用主题资源。 -->
     <ApplicationIcon>Assets\appicon.ico</ApplicationIcon>
   </PropertyGroup>
 
-  <!-- 图标资源。
-       同一个图标两种用途、两个格式，**必须同源**（都由根目录 icon_gen.cpp 产出：
-       icon_gen.exe → appicon.ico → ico2png.py → icon.png，见 spikes/winshot/）：
-         · appicon.ico → 嵌进 exe（ApplicationIcon，上面那行）
-         · icon.png    → ① Window.Icon（运行时窗口/任务栏图标；ICO 的解码在各平台不一致，PNG 稳）
-                         ② Linux 的 XDG 图标目录（.desktop 的 Icon= 只认名字或真实文件路径） -->
+  <!-- Packaging/Icons.cs 单独生成多尺寸 EXE 图标、通用 PNG 和窗口主题变体。 -->
   <ItemGroup>
-    <AvaloniaResource Include="Assets\**" />
+    <Compile Remove="Packaging/Icons.cs" />
+    <AvaloniaResource Include="Assets\*.png" />
     <None Update="LICENSE;THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath=""
           CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>

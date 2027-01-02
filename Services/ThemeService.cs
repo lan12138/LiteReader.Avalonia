@@ -19,8 +19,9 @@ namespace LiteReader.Services;
 
 /// <param name="Name">显示名（也是持久化用的键，改名会让旧配置回落到默认主题）。</param>
 /// <param name="IsLight">亮色主题 —— 决定 FluentTheme 的 ThemeVariant 与外壳配色方向。</param>
+/// <param name="IconFile">Assets 下的窗口图标。文件管理器使用独立的通用图标。</param>
 /// <param name="Factory">创建该主题字典。用委托而非 URI：裁剪友好（见 Themes/ThemeDictionaries.cs）。</param>
-public sealed record ThemeDescriptor(string Name, bool IsLight, Func<ResourceDictionary> Factory);
+public sealed record ThemeDescriptor(string Name, bool IsLight, string IconFile, Func<ResourceDictionary> Factory);
 
 public sealed class ThemeService
 {
@@ -28,11 +29,11 @@ public sealed class ThemeService
 
     public static readonly IReadOnlyList<ThemeDescriptor> Catalog =
     [
-        new("One Dark Pro",  IsLight: false, () => new OneDarkPro()),
-        new("One Light",     IsLight: true,  () => new OneLight()),
-        new("VS Code Dark",  IsLight: false, () => new VsCodeDark()),
-        new("IntelliJ IDEA", IsLight: false, () => new IntelliJIdea()),
-        new("极致黑 AMOLED",  IsLight: false, () => new Amoled()),
+        new("One Dark Pro",  false, "icon-one-dark.png",  () => new OneDarkPro()),
+        new("One Light",     true,  "icon-one-light.png", () => new OneLight()),
+        new("VS Code Dark",  false, "icon-vscode.png",    () => new VsCodeDark()),
+        new("IntelliJ IDEA", false, "icon-idea.png",      () => new IntelliJIdea()),
+        new("极致黑 AMOLED",  false, "icon-amoled.png",    () => new Amoled()),
     ];
 
     public static ThemeDescriptor Descriptor(string name)
@@ -42,6 +43,7 @@ public sealed class ThemeService
     public static ThemeService? Current { get; private set; }
 
     private ResourceDictionary? _current;
+    private readonly Dictionary<string, WindowIcon> _icons = new();
 
     public ThemeService() => Current = this;
 
@@ -59,6 +61,12 @@ public sealed class ThemeService
             ?? throw new InvalidOperationException("Application 尚未初始化");
 
         ResourceDictionary dict = desc.Factory();
+        if (!_icons.TryGetValue(desc.IconFile, out var icon))
+        {
+            using var stream = Avalonia.Platform.AssetLoader.Open(new Uri($"avares://LiteReader/Assets/{desc.IconFile}"));
+            _icons.Add(desc.IconFile, icon = new WindowIcon(stream));
+        }
+        dict["LiteReaderWindowIcon"] = icon;
 
         if (_current is not null)
             app.Resources.MergedDictionaries.Remove(_current);

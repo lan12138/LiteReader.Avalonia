@@ -4,6 +4,8 @@ LiteReader 是一款轻量的代码和 Markdown 编辑器。可以在 Windows、
 
 [下载桌面版](https://github.com/lan12138/LiteReader.Avalonia/releases/latest) · [桌面使用指南](docs/DESKTOP.md) · [Linux 与飞牛](docs/LINUX-FNOS.md) · [构建与自检](docs/BUILDING.md) · [项目架构](docs/ARCHITECTURE.md)
 
+**1.2.1** 修复了通过 Markdown 链接打开文件后，关闭新标签可能导致的闪退。Windows 文件列表使用多尺寸图标，窗口图标跟随[五套主题](docs/DESKTOP.md#主题与设置)切换。
+
 ## 选择版本
 
 在 [GitHub Releases](https://github.com/lan12138/LiteReader.Avalonia/releases) 的 **Assets** 中，Windows 选择 `LiteReader-win-x64-*.zip`，Linux 选择 `.deb` 或 `.tar.gz`。下载同一版本的 `SHA256SUMS` 核对文件。飞牛测试包需要按[打包指南](docs/LINUX-FNOS.md#构建)自行构建。
@@ -79,4 +81,4 @@ LiteReader 的原创代码和文档采用 [MIT + No Capture License 1.1（MITNC-
 
 分发软件副本或实质性部分时，请保留版权声明、完整许可、许可标识及相关署名。依赖库和字体沿用[各自的许可](THIRD-PARTY-NOTICES.txt)。发布包中也附有这些声明。
 
-作者 · lanjue12138　创建于 2026-09-18　文档更新于 2026-12-31
+作者 · lanjue12138　创建于 2026-09-18　文档更新于 2027-01-02

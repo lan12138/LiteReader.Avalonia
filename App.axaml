@@ -24,6 +24,9 @@
 
   <Application.Styles>
     <FluentTheme />
+    <Style Selector=":is(Window)">
+      <Setter Property="Icon" Value="{DynamicResource LiteReaderWindowIcon}" />
+    </Style>
   </Application.Styles>
 
 </Application>

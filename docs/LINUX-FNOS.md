@@ -31,11 +31,11 @@ python3 Packaging/linux.py "$work/publish"
 
 ## 安装和打开
 
-- **Debian / Ubuntu** 在输出目录执行 `sudo apt install ./litereader_1.2.0_amd64.deb`，通过应用菜单或 `litereader` 启动。
-- **免安装桌面版** 解压 `LiteReader-linux-x64-1.2.0.tar.gz`，在解压出的目录中执行 `./LiteReader`。系统库依赖见[打包脚本](../Packaging/linux.py)。
+- **Debian / Ubuntu** 在输出目录执行 `sudo apt install ./litereader_1.2.1_amd64.deb`，通过应用菜单或 `litereader` 启动。
+- **免安装桌面版** 解压 `LiteReader-linux-x64-1.2.1.tar.gz`，在解压出的目录中执行 `./LiteReader`。系统库依赖见[打包脚本](../Packaging/linux.py)。
 - **飞牛 fnOS 1.2.1202 及以上** 在「应用中心 → 手动安装」选定存储空间，从电脑上传或从 NAS 添加自己构建并核验过的 FPK。安装后在飞牛桌面打开 LiteReader。测试包未签名，请自行核对来源，保留系统签名检查。
 
-以上文件名以 1.2.0 为例，构建其他版本时请替换文件名中的版本号。
+以上文件名以 1.2.1 为例，构建其他版本时请替换文件名中的版本号。
 
 桌面版在可执行文件旁附有 [MITNC-1.1 许可](../LICENSE) 和第三方声明。安装 DEB 后也可查看 `/usr/share/doc/litereader/copyright`。登录飞牛后可在同一台 NAS 上访问 `/app/litereader/licenses.txt` 查看应用和前端依赖的许可。
 
@@ -73,12 +73,12 @@ python3 Packaging/linux.py "$work/publish"
 
 ```bash
 run=$(mktemp -d)
-dpkg-deb -x dist-linux-x64/litereader_1.2.0_amd64.deb "$run"
+dpkg-deb -x dist-linux-x64/litereader_1.2.1_amd64.deb "$run"
 app="$run/opt/litereader/LiteReader"
 "$app" --md-check README.md
 "$app" --fuzz 3000
 "$app" --selftest README.md --selftest-out "$run/check"
-pkg=dist-linux-x64/LiteReader-fnOS-1.2.0-x86_64.fpk
+pkg=dist-linux-x64/LiteReader-fnOS-1.2.1-x86_64.fpk
 python3 FnOS/verify.py "$pkg"
 bash FnOS/verify_permissions.sh "$pkg"
 ```

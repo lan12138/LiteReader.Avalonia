@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using MD.Models;
 using SkiaSharp;
 
@@ -10,12 +11,14 @@ public sealed partial class MarkdownSurface
     // 打开本地笔记不会自动发送网络请求。位图在后台读取并缩小，失败时仍可编辑替代文字。
     private readonly Dictionary<string, Bitmap?> _images = new(StringComparer.Ordinal);
     private int _imageGeneration;
+    private int _imagesPending;
     private static readonly SemaphoreSlim Decoders = new(2);
     private const int MaxBytes = 16 * 1024 * 1024;
 
     private void ClearImages()
     {
         _imageGeneration++;
+        _imagesPending = 0;
         foreach (var bitmap in _images.Values) bitmap?.Dispose();
         _images.Clear();
     }
@@ -32,28 +35,38 @@ public sealed partial class MarkdownSurface
         if (_images.TryGetValue(image.Url, out var bitmap)) return bitmap;
         if (!request || _images.Count >= 40 || Document == null) return null;
         _images.Add(image.Url, null);
+        _imagesPending++;
         _ = LoadImageAsync(image.Url, Document.FilePath, _imageGeneration);
         return null;
     }
 
     private async Task LoadImageAsync(string url, string document, int generation)
     {
+        Bitmap? bitmap = null;
         await Decoders.WaitAsync();
         try
         {
             if (generation != _imageGeneration) return;
-            var bitmap = await Task.Run(() => ReadImage(url, document));
-            if (bitmap == null) return;
-            if (generation != _imageGeneration) { bitmap.Dispose(); return; }
-            _images[url] = bitmap;
-            _dirty = true;
-            InvalidateVisual();
+            bitmap = await Task.Run(() => ReadImage(url, document));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // 缺失文件、格式不支持、坏图片均使用替代文字。
         }
         finally { Decoders.Release(); }
+
+        // 即使小图同步解码完成，也不能在 Render 中让控件失效。坏图也要结束等待。
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (generation != _imageGeneration) { bitmap?.Dispose(); return; }
+            _imagesPending--;
+            if (bitmap != null)
+            {
+                _images[url] = bitmap;
+                _dirty = true;
+            }
+            if (bitmap != null || _imagesPending == 0) InvalidateVisual();
+        });
     }
 
     private static Bitmap? ReadImage(string url, string document)

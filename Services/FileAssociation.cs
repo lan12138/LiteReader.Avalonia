@@ -29,6 +29,7 @@
 //   那些是有副作用的系统改动，自检只断言这里的**纯函数**（键路径、命令行、desktop 内容）。
 
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
 using Avalonia.Platform;
@@ -91,6 +92,9 @@ internal static class FileAssociation
     /// （原版这里也是加引号的，照抄）。
     /// </summary>
     public static string WindowsOpenCommand(string exePath) => $"\"{exePath}\" \"%1\"";
+
+    /// <summary>让资源管理器从 EXE 的首组图标按 DPI 选择尺寸。</summary>
+    public static string WindowsDefaultIcon(string exePath) => $"\"{exePath}\",0";
 
     /// <summary>Windows：某个扩展名下的「打开方式候选」键路径。</summary>
     public static string WindowsOpenWithKey(string extension) =>
@@ -179,6 +183,10 @@ internal static class FileAssociation
     // ---------------- Windows ----------------
 
     [SupportedOSPlatform("windows")]
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    private static extern void SHChangeNotify(int eventId, uint flags, nint item1, nint item2);
+
+    [SupportedOSPlatform("windows")]
     private static (bool Ok, string Summary) RegisterWindows(string exe, StringBuilder log)
     {
         try
@@ -191,6 +199,8 @@ internal static class FileAssociation
 
             using RegistryKey app = Registry.CurrentUser.CreateSubKey(WindowsAppKey, writable: true);
             app.SetValue("FriendlyAppName", WindowsFriendlyName, RegistryValueKind.String);
+            using (RegistryKey icon = app.CreateSubKey("DefaultIcon", writable: true))
+                icon.SetValue(string.Empty, WindowsDefaultIcon(exe), RegistryValueKind.String);
             using (RegistryKey cmd = app.CreateSubKey(@"shell\open\command", writable: true))
                 cmd.SetValue(string.Empty, WindowsOpenCommand(exe), RegistryValueKind.String);
 
@@ -209,8 +219,12 @@ internal static class FileAssociation
                 }
             }
 
+            // 仅在用户主动注册后通知外壳刷新关联缓存，切换主题不会写注册表。
+            const int ShcneAssocChanged = 0x08000000;
+            SHChangeNotify(ShcneAssocChanged, 0, 0, 0);
             log.AppendLine($"已写入 HKCU\\{WindowsAppKey}");
             log.AppendLine($"    FriendlyAppName = {WindowsFriendlyName}");
+            log.AppendLine($"    DefaultIcon = {WindowsDefaultIcon(exe)}");
             log.AppendLine($"    shell\\open\\command = {WindowsOpenCommand(exe)}");
             log.AppendLine($"已写入 {n} 个扩展名的「打开方式候选」：{string.Join(' ', Extensions)}");
             if (failed.Count > 0) log.AppendLine($"⚠ 失败的扩展名：{string.Join("、", failed)}");
